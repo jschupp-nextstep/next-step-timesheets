@@ -634,7 +634,7 @@ timesheet go-live first, build in December. Order of work and cut list at the en
   Delete session, Sprocket Mappings, switch checklist; Scheduler: schedule lives here from 1/1, series
   form; Coach: AP back-to-back).
 
-### Urgent schedule-change alerts (2026-12-11, `0044_schedule_alerts.sql`; run BEFORE pushing)
+### Urgent schedule-change alerts (2026-12-11, `0044_schedule_alerts.sql`, run and deployed 2026-12-11)
 - Justin: when a **scheduler** (never an admin) changes a session dated today through the next N
   hours (Settings → "Window", default 48) — add, sub, remove, time, cancel, restore, new session —
   email the alert address(es) (Settings; comma-separated; blank = off) through Resend.
@@ -654,6 +654,7 @@ timesheet go-live first, build in December. Order of work and cut list at the en
   (link base). Address parsing/normalizing in `src/utility/alertSettings.ts` (tested).
 - Self-check: `supabase/checks/0044_schedule_alerts_check.sql` (pretend scheduler + admin, window
   in/out, grouping, regroup after 2 min, time line, subject, flush; rolls itself back, sends nothing).
+  Run 2026-12-11 after the Resend key was stored in Vault: all 7 PASS (flush → `sending`).
 
 ### AP back-to-back rule built (2026-11-22, no migration)
 - `paidEarlyMinutes()` (`src/utils/hours.ts`) caps early minutes at the gap since the coach's
