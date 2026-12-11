@@ -303,6 +303,15 @@ program, all locations — one program rule per program, so a new program needs 
 rate; Justin creates their Auth users. 2027 pay periods added (1/11/2027 … 12/27/2027–1/9/2028). Town Session has no separate rates (Coaching fallback). Pay-rate spreadsheets
 (`Pay Rates *.xlsx`) are gitignored.
 
+**Home-screen app (2026-12-11):** `public/manifest.webmanifest` (standalone, start/scope
+`/next-step-timesheets/`), placeholder "NS" icons in `public/icons/` (swap for the real logo: same
+file names/sizes; the maskable one keeps the mark inside the middle 80%), apple/theme tags in
+`index.html`. No service worker (nothing cached, so every deploy shows at once). **Sign-in by
+code:** an iPhone home-screen app doesn't share Safari's storage, so a magic link tapped in Mail
+signs in Safari, not the app. The login page now leads with "Email me a sign-in code" → enter the
+code (`verifyOtp`, type `email`); the link in the same email still works in a browser. Needs the
+Supabase **Magic Link email template** to include `{{ .Token }}`.
+
 ### Before coach rollout (to-do)
 
 Found 2026-10-12: only 1 of 61 active coaches (TEST COACH) has an email on the roster, so

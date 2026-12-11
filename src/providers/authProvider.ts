@@ -26,6 +26,20 @@ const magicLinkRedirectTo = () => `${window.location.origin}${window.location.pa
 
 export const authProvider: AuthProvider = {
   login: async (params) => {
+    // The code from the sign-in email (same email as the link). Needed in
+    // the home-screen app on iPhone, which doesn't share Safari's sign-in,
+    // so tapping the link there signs in Safari instead.
+    if (params.otpCode) {
+      const { error } = await supabaseClient.auth.verifyOtp({
+        email: params.email,
+        token: String(params.otpCode).replace(/\s+/g, ''),
+        type: 'email',
+      })
+      if (error) {
+        return { success: false, error: { name: 'CodeError', message: 'That code didn\'t work. Check it, or send a new email.' } }
+      }
+      return { success: true, redirectTo: '/' }
+    }
     if (params.magicLink) {
       const { error } = await supabaseClient.auth.signInWithOtp({
         email: params.email,
@@ -38,7 +52,7 @@ export const authProvider: AuthProvider = {
         success: true,
         successNotification: {
           message: 'Check your email',
-          description: 'We sent you a sign-in link.',
+          description: 'We sent you a sign-in link and code.',
         },
       }
     }
