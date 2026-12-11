@@ -275,6 +275,12 @@ Cancel/Restore · History ›** on every row (each opens the event page with tha
 `?do=`; before, everything but + Assign needed clicking the row), and the Sub dialog explains that
 coaches already on the session aren't in its list (use Remove instead). Hold stays on Timesheet
 Entries only (Justin: fine there for now). Rerun the same scripts for future walkthroughs.
+**Round 2 test run (Phase 9, written 2026-12-11):** `supabase/checks/test_round2_setup.sql` (TEST
+SCHEDULER gets Futsal at Medway Middle School; TEST COACH on), the 15-step
+`test_round2_checklist.md` (series as scheduler → export → upload → link → change → compare
+Keep/Take → delete, private Club sessions "TEST R2 - futsal" on Mondays — named so Round 1's
+cleanup skips them), and `test_round2_cleanup.sql` (refuses while a test session is still linked or
+its delete unsent).
 
 **Roster & rates tools (2026-11-01 → 11-22).** Coach profile page (`/coaches/show/:id`: details,
 every hourly rate with Change from a date / Correct / Add / history, 1v1 + weekly pay), Add coach
