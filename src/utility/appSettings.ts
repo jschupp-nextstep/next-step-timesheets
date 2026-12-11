@@ -7,6 +7,10 @@ export type AppSettings = {
   paid_through_date: string | null
   // Phase 9 (0038): sessions from this date are scheduled in the app.
   schedule_source_from: string | null
+  // 0044: urgent schedule-change alerts.
+  urgent_alert_email?: string | null
+  urgent_alert_hours?: number
+  app_url?: string
 }
 
 export function useAppSettings() {

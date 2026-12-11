@@ -634,6 +634,27 @@ timesheet go-live first, build in December. Order of work and cut list at the en
   Delete session, Sprocket Mappings, switch checklist; Scheduler: schedule lives here from 1/1, series
   form; Coach: AP back-to-back).
 
+### Urgent schedule-change alerts (2026-12-11, `0044_schedule_alerts.sql`; run BEFORE pushing)
+- Justin: when a **scheduler** (never an admin) changes a session dated today through the next N
+  hours (Settings → "Window", default 48) — add, sub, remove, time, cancel, restore, new session —
+  email the alert address(es) (Settings; comma-separated; blank = off) through Resend.
+  Subject "Schedule change: <program> <Dy M/D>"; body: who, each change with its reason, the
+  session (program, name, date/time, CANCELLED), location, coaches now, link to the session page.
+  Schedulers can't delete sessions (admin-only), so there is no delete alert.
+- All in the database: trigger `schedule_changes_alert` (after insert on `schedule_changes`) →
+  `schedule_alerts` (one row per session+scheduler; changes < 2 min apart join the open row).
+  `schedule_alerts_flush()` runs every minute (**pg_cron** job `schedule-alerts`): records Resend's
+  answer for rows `sending` (from `net._http_response`), then sends rows whose last change is
+  2+ minutes old via **pg_net** POST to `https://api.resend.com/emails`, from
+  `alerts@payroll.next-step-training.com`. The **Resend API key lives in Vault**
+  (`vault.create_secret('re_…', 'resend_api_key')`, run by Justin, never in a file); no key or no
+  address → `skipped`. Admins read `schedule_alerts`; Settings shows the last 20 ("Recent schedule
+  alerts", `RecentAlerts.tsx`) with status/error.
+- New `app_settings`: `urgent_alert_email` (seeded jschupp@), `urgent_alert_hours`, `app_url`
+  (link base). Address parsing/normalizing in `src/utility/alertSettings.ts` (tested).
+- Self-check: `supabase/checks/0044_schedule_alerts_check.sql` (pretend scheduler + admin, window
+  in/out, grouping, regroup after 2 min, time line, subject, flush; rolls itself back, sends nothing).
+
 ### AP back-to-back rule built (2026-11-22, no migration)
 - `paidEarlyMinutes()` (`src/utils/hours.ts`) caps early minutes at the gap since the coach's
   previous session **that day at the same location** (`event.coach_previous_end`): straight after

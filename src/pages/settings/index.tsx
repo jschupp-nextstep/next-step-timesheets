@@ -1,12 +1,17 @@
 import type { BaseRecord, GetOneResponse } from '@refinedev/core'
 import { Edit, useForm } from '@refinedev/antd'
-import { DatePicker, Form, Typography } from 'antd'
+import { DatePicker, Form, Input, InputNumber, Typography } from 'antd'
 import dayjs, { type Dayjs } from 'dayjs'
+
+import { ALERT_HOURS_MAX, ALERT_HOURS_MIN, normalizeAlertEmails, parseAlertEmails } from '../../utility/alertSettings'
+import { RecentAlerts } from './RecentAlerts'
 
 type SettingsFormValues = {
   cutover_date: Dayjs | null
   paid_through_date: Dayjs | null
   schedule_source_from: Dayjs | null
+  urgent_alert_email: string | null
+  urgent_alert_hours: number | null
 }
 
 // Defined once, outside the component: an inline `select` is re-run by
@@ -50,6 +55,8 @@ export const Settings = () => {
             cutover_date: values.cutover_date?.format('YYYY-MM-DD') ?? null,
             paid_through_date: values.paid_through_date?.format('YYYY-MM-DD') ?? null,
             schedule_source_from: values.schedule_source_from?.format('YYYY-MM-DD') ?? null,
+            urgent_alert_email: normalizeAlertEmails(values.urgent_alert_email),
+            urgent_alert_hours: values.urgent_alert_hours ?? 48,
             updated_at: new Date().toISOString(),
           })
         }}
@@ -75,7 +82,34 @@ export const Settings = () => {
         >
           <DatePicker style={{ width: '100%' }} />
         </Form.Item>
+        <Typography.Title level={5} style={{ marginTop: 24 }}>
+          Urgent schedule changes
+        </Typography.Title>
+        <Form.Item
+          label="Email me when a scheduler changes a session soon"
+          name="urgent_alert_email"
+          extra="When a scheduler (not an admin) adds, subs, removes, changes the time of, cancels, restores or creates a session in the window below, an email goes here. Several addresses: separate with commas. Leave blank to turn alerts off."
+          rules={[
+            {
+              validator: (_, v: string | null) => {
+                const { invalid } = parseAlertEmails(v)
+                return invalid.length ? Promise.reject(new Error(`Not an email address: ${invalid.join(', ')}`)) : Promise.resolve()
+              },
+            },
+          ]}
+        >
+          <Input placeholder="jschupp@next-step-training.com" />
+        </Form.Item>
+        <Form.Item
+          label="Window (hours ahead)"
+          name="urgent_alert_hours"
+          extra="Sessions today through this many hours from now count as urgent. Changes to the same session within 2 minutes come in one email."
+          rules={[{ required: true, type: 'number', min: ALERT_HOURS_MIN, max: ALERT_HOURS_MAX }]}
+        >
+          <InputNumber min={ALERT_HOURS_MIN} max={ALERT_HOURS_MAX} addonAfter="hours" style={{ width: 200 }} />
+        </Form.Item>
       </Form>
+      <RecentAlerts />
       <Typography.Paragraph type="secondary">
         Changing the cutover takes effect immediately for every coach, in the app and in the database's access rules.
       </Typography.Paragraph>
