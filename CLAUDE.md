@@ -304,8 +304,8 @@ rate; Justin creates their Auth users. 2027 pay periods added (1/11/2027 … 12/
 (`Pay Rates *.xlsx`) are gitignored.
 
 **Home-screen app (2026-12-11):** `public/manifest.webmanifest` (standalone, start/scope
-`/next-step-timesheets/`), placeholder "NS" icons in `public/icons/` (swap for the real logo: same
-file names/sizes; the maskable one keeps the mark inside the middle 80%), apple/theme tags in
+`/next-step-timesheets/`), icons in `public/icons/` made from the Next Step logo (`brand/next-step-logo.png`, centered on
+black; the maskable one keeps the mark inside the middle 80%), apple/theme tags in
 `index.html`. No service worker (nothing cached, so every deploy shows at once). **Sign-in by
 code:** an iPhone home-screen app doesn't share Safari's storage, so a magic link tapped in Mail
 signs in Safari, not the app. The login page now leads with "Email me a sign-in code" → enter the
