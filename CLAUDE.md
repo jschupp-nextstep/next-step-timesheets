@@ -303,7 +303,7 @@ program, all locations — one program rule per program, so a new program needs 
 rate; Justin creates their Auth users. 2027 pay periods added (1/11/2027 … 12/27/2027–1/9/2028). Town Session has no separate rates (Coaching fallback). Pay-rate spreadsheets
 (`Pay Rates *.xlsx`) are gitignored.
 
-**Home-screen app (2026-12-11):** `public/manifest.webmanifest` (standalone, start/scope
+**Home-screen app (2026-12-11):** `public/manifest.webmanifest` (standalone, home-screen name "Next Step", start/scope
 `/next-step-timesheets/`), icons in `public/icons/` made from the Next Step logo (`brand/next-step-logo.png`, centered on
 black; the maskable one keeps the mark inside the middle 80%), apple/theme tags in
 `index.html`. No service worker (nothing cached, so every deploy shows at once). **Sign-in by

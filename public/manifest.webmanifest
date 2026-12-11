@@ -1,6 +1,6 @@
 {
   "name": "Next Step Timesheets",
-  "short_name": "Timesheets",
+  "short_name": "Next Step",
   "description": "Log sessions, confirm hours and see your schedule.",
   "start_url": "/next-step-timesheets/",
   "scope": "/next-step-timesheets/",
