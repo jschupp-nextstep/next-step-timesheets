@@ -12,15 +12,16 @@ import {
   Select,
   Space,
   Switch,
-  TimePicker,
   Typography,
 } from 'antd'
 import type { DefaultOptionType } from 'antd/es/select'
 import dayjs, { type Dayjs } from 'dayjs'
 
 import { useScheduleAction } from '../utility/scheduleActions'
+import { endTimeError, startTimeError } from '../utility/sessionTimes'
 import { MAX_SERIES_SESSIONS, seriesDates, WEEKDAY_OPTIONS } from '../utility/sessionSeries'
 import { staffPickerOptions, type StaffType } from '../utility/staffType'
+import { SessionTimePicker } from './SessionTimePicker'
 
 // Phase 9 step 2: one form for a single session or a weekday series, used by
 // admins (Create Event) and schedulers (New session). Everything is created
@@ -63,6 +64,8 @@ const TYPE_OPTIONS = [
   { label: 'Club', value: 'club' },
   { label: 'Other', value: 'other' },
 ]
+
+const asRule = (error: string | null) => (error ? Promise.reject(new Error(error)) : Promise.resolve())
 
 export const SessionForm = ({
   role,
@@ -157,7 +160,16 @@ export const SessionForm = ({
   }, [teams, programId])
 
   const submit = async () => {
-    const v = await form.validateFields()
+    let v: Values
+    try {
+      v = await form.validateFields()
+    } catch (e) {
+      // The button is at the bottom; the field that needs fixing may be off screen.
+      const first = (e as { errorFields?: { name: (string | number)[] }[] }).errorFields?.[0]
+      if (first) form.scrollToField(first.name, { block: 'center' })
+      return
+    }
+    if (!v.start || !v.end) return
     if (!series.dates.length || series.tooMany || weeklyIncomplete) return
     const isGame = v.event_type === 'game'
     const ok = await run(
@@ -166,8 +178,8 @@ export const SessionForm = ({
         p_program_id: v.program_id,
         p_location_id: v.location_id,
         p_dates: series.dates,
-        p_start: v.start?.format('HH:mm:ss') ?? null,
-        p_end: v.end?.format('HH:mm:ss') ?? null,
+        p_start: v.start.format('HH:mm:ss'),
+        p_end: v.end.format('HH:mm:ss'),
         p_session_name: v.session_name ?? '',
         p_coach_ids: v.coach_ids ?? [],
         p_reason: v.reason ?? '',
@@ -290,25 +302,26 @@ export const SessionForm = ({
       )}
 
       <Space wrap align="start">
-        <Form.Item label="Start" name="start">
-          <TimePicker format="h:mm A" minuteStep={5} use12Hours />
+        <Form.Item
+          label="Start"
+          name="start"
+          required
+          rules={[{ validator: (_, value?: Dayjs) => asRule(startTimeError(value)) }]}
+        >
+          <SessionTimePicker />
         </Form.Item>
         <Form.Item
           label="End"
           name="end"
+          required
           dependencies={['start']}
           rules={[
             ({ getFieldValue }) => ({
-              validator: (_, value?: Dayjs) => {
-                const start = getFieldValue('start') as Dayjs | undefined
-                if (!start && !value) return Promise.resolve()
-                if (!start || !value) return Promise.reject(new Error('Set both start and end, or neither'))
-                return value.isAfter(start) ? Promise.resolve() : Promise.reject(new Error('End has to be after start'))
-              },
+              validator: (_, value?: Dayjs) => asRule(endTimeError(getFieldValue('start'), value)),
             }),
           ]}
         >
-          <TimePicker format="h:mm A" minuteStep={5} use12Hours />
+          <SessionTimePicker />
         </Form.Item>
         <Form.Item
           label="Arrive (min before start)"

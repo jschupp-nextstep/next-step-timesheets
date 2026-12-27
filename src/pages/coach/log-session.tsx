@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useGetIdentity, useList, useOne } from '@refinedev/core'
-import { Alert, App, Button, Card, DatePicker, Form, Input, InputNumber, Select, Space, TimePicker, Typography } from 'antd'
+import { Alert, App, Button, Card, DatePicker, Form, Input, InputNumber, Select, Space, Typography } from 'antd'
 import dayjs, { type Dayjs } from 'dayjs'
 import { Link, useNavigate, useParams } from 'react-router'
 
+import { SessionTimePicker } from '../../components/SessionTimePicker'
 import { supabaseClient } from '../../utility/supabaseClient'
 import { coachIdOf, isInactiveCoach, type Identity } from '../../providers/authProvider'
 import { FIXED_HOURS_HALF, FIXED_HOURS_FULL, paidWindow, timeSpanHours, resolveEventHours } from '../../utils/hours'
@@ -686,19 +687,15 @@ export const LogSession = () => {
             ) : (
               <>
                 <Form.Item label="Proposed start time" required>
-                  <TimePicker
+                  <SessionTimePicker
                     style={{ width: '100%' }}
-                    format="h:mm A"
-                    minuteStep={5}
                     value={correctionStart}
                     onChange={setCorrectionStart}
                   />
                 </Form.Item>
                 <Form.Item label="Proposed end time" required>
-                  <TimePicker
+                  <SessionTimePicker
                     style={{ width: '100%' }}
-                    format="h:mm A"
-                    minuteStep={5}
                     value={correctionEnd}
                     onChange={setCorrectionEnd}
                   />
@@ -838,19 +835,15 @@ export const LogSession = () => {
                     />
                   </Form.Item>
                   <Form.Item label="Start time" required>
-                    <TimePicker
+                    <SessionTimePicker
                       style={{ width: '100%' }}
-                      format="h:mm A"
-                      minuteStep={5}
                       value={otherStart}
                       onChange={setOtherStart}
                     />
                   </Form.Item>
                   <Form.Item label="End time" required>
-                    <TimePicker
+                    <SessionTimePicker
                       style={{ width: '100%' }}
-                      format="h:mm A"
-                      minuteStep={5}
                       value={otherEnd}
                       onChange={setOtherEnd}
                     />
@@ -929,19 +922,15 @@ export const LogSession = () => {
           {isDirectTime && (
             <>
               <Form.Item label="Start time" required>
-                <TimePicker
+                <SessionTimePicker
                   style={{ width: '100%' }}
-                  format="h:mm A"
-                  minuteStep={5}
                   value={directStart}
                   onChange={setDirectStart}
                 />
               </Form.Item>
               <Form.Item label="End time" required>
-                <TimePicker
+                <SessionTimePicker
                   style={{ width: '100%' }}
-                  format="h:mm A"
-                  minuteStep={5}
                   value={directEnd}
                   onChange={setDirectEnd}
                 />

@@ -24,6 +24,16 @@ export type Identity =
 // session actually exists.
 const magicLinkRedirectTo = () => `${window.location.origin}${window.location.pathname}`
 
+// Did Supabase say this login is over (ended elsewhere, expired, account
+// deleted)? A dropped connection or a server problem is not that: a coach
+// with no signal at a field must stay signed in.
+export const isLoginEnded = (error: { name?: string; status?: number } | null): boolean => {
+  if (!error) return false
+  if (error.name === 'AuthSessionMissingError') return true
+  const status = error.status ?? 0
+  return error.name === 'AuthApiError' && status >= 400 && status < 500 && status !== 408 && status !== 429
+}
+
 export const authProvider: AuthProvider = {
   login: async (params) => {
     // The code from the sign-in email (same email as the link). Needed in
@@ -64,12 +74,17 @@ export const authProvider: AuthProvider = {
     return { success: true, redirectTo: '/' }
   },
   logout: async () => {
-    await supabaseClient.auth.signOut()
+    // 'local' = this device only. The default ends the login everywhere, so
+    // logging out on a computer would also sign the person out on their phone.
+    await supabaseClient.auth.signOut({ scope: 'local' })
     return { success: true, redirectTo: '/login' }
   },
   check: async () => {
-    const { data } = await supabaseClient.auth.getSession()
-    if (data.session) {
+    const { data, error } = await supabaseClient.auth.getSession()
+    // An error that isn't "login ended" = the hourly token refresh couldn't
+    // reach the server (no signal). Still signed in; getIdentity then shows
+    // "Couldn't connect" with Try again rather than the login page.
+    if (data.session || (error && !isLoginEnded(error))) {
       return { authenticated: true }
     }
     return { authenticated: false, redirectTo: '/login' }
@@ -99,9 +114,21 @@ export const authProvider: AuthProvider = {
   onError: async (error) => {
     return { error }
   },
+  // null means one thing only: the login has ended (AuthenticatedShell then
+  // goes to the login page). A failed request throws instead.
   getIdentity: async (): Promise<Identity | null> => {
-    const { data } = await supabaseClient.auth.getUser()
-    if (!data.user) return null
+    let { data, error } = await supabaseClient.auth.getUser()
+    for (let attempt = 1; attempt < 4 && !data.user && !isLoginEnded(error); attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 400 * attempt))
+      ;({ data, error } = await supabaseClient.auth.getUser())
+    }
+    if (!data.user) {
+      if (!isLoginEnded(error)) throw new Error(`Couldn't check your sign-in: ${error?.message ?? 'no answer'}`)
+      // Clear what's left on this device, or check() would still say
+      // "signed in" and bounce the login page back here.
+      await supabaseClient.auth.signOut({ scope: 'local' })
+      return null
+    }
     const email = (data.user.email ?? '').toLowerCase()
     // Roles come from the database's own checks (admins allowlist,
     // schedulers, coaches.email) so the UI can never disagree with RLS.

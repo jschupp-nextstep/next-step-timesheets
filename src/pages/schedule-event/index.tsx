@@ -13,13 +13,13 @@ import {
   Select,
   Space,
   Tag,
-  TimePicker,
   Typography,
 } from 'antd'
 import dayjs, { type Dayjs } from 'dayjs'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 
 import type { Identity } from '../../providers/authProvider'
+import { SessionTimePicker } from '../../components/SessionTimePicker'
 import { useScheduleAction, type ScheduleFunction } from '../../utility/scheduleActions'
 import {
   CANCELLATION_TIMING_LABEL,
@@ -356,10 +356,10 @@ export const ScheduleEvent = () => {
             <>
               <Space wrap>
                 <Form.Item label="Start" required>
-                  <TimePicker format="h:mm A" minuteStep={5} use12Hours value={newStart} onChange={setNewStart} />
+                  <SessionTimePicker value={newStart} onChange={setNewStart} />
                 </Form.Item>
                 <Form.Item label="End" required>
-                  <TimePicker format="h:mm A" minuteStep={5} use12Hours value={newEnd} onChange={setNewEnd} />
+                  <SessionTimePicker value={newEnd} onChange={setNewEnd} />
                 </Form.Item>
               </Space>
               {event.series_id && (

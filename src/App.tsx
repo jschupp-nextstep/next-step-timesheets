@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useState } from 'react'
-import { Authenticated, Refine, useGetIdentity, useLogout } from '@refinedev/core'
+import { Authenticated, Refine, useGetIdentity, useInvalidateAuthStore, useLogout } from '@refinedev/core'
 import { ErrorComponent, ThemedLayout, useNotificationProvider } from '@refinedev/antd'
 import { dataProvider } from '@refinedev/supabase'
 import routerBindings, { DocumentTitleHandler } from '@refinedev/react-router'
@@ -262,6 +262,50 @@ const NoAccess = ({ email }: { email: string }) => {
   )
 }
 
+// Couldn't reach the server to look up who this is. Not "no access", and not
+// signed out either. Try again reloads, because Supabase keeps answering with
+// its last failure for a minute -- but only once this site answers, or the
+// home-screen app would be left on the browser's own error page.
+const CouldNotCheck = () => {
+  const [checking, setChecking] = useState(false)
+  const retry = async () => {
+    setChecking(true)
+    try {
+      await fetch(`${import.meta.env.BASE_URL}version.json`, { cache: 'no-store' })
+      window.location.reload()
+    } catch {
+      setChecking(false)
+    }
+  }
+  return (
+    <div style={{ maxWidth: 480, margin: '96px auto', padding: 16 }}>
+      <Alert
+        type="warning"
+        showIcon
+        message="Couldn't connect"
+        description="You're still signed in. Check your connection and try again."
+        action={
+          <Button loading={checking} onClick={retry}>
+            Try again
+          </Button>
+        }
+      />
+    </div>
+  )
+}
+
+// The login ended (getIdentity returned null and cleared it from this
+// device). Re-running the sign-in check makes <Authenticated> go to /login.
+// Deliberately not useLogout(): right after signing back in, the old null can
+// still be cached for a moment, and that must not sign the person out again.
+const LoginEnded = () => {
+  const invalidateAuthStore = useInvalidateAuthStore()
+  useEffect(() => {
+    invalidateAuthStore()
+  }, [])
+  return <PageLoading />
+}
+
 // Supabase's JWT records how the *current* session was actually established
 // (amr = authentication method reference) -- password, otp (magic link and
 // recovery links both verify as otp), etc. That's a far more reliable signal
@@ -299,7 +343,8 @@ const useNeedsPassword = () => {
 const SKIP_PASSWORD_PROMPT_KEY = 'skip-password-prompt'
 
 const AuthenticatedShell = () => {
-  const { data: identity, isLoading } = useGetIdentity<Identity>()
+  const { data: identity, isLoading } = useGetIdentity<Identity | null>()
+  const invalidateAuthStore = useInvalidateAuthStore()
   const needsPassword = useNeedsPassword()
   const [skipped, setSkipped] = useState(() => sessionStorage.getItem(SKIP_PASSWORD_PROMPT_KEY) === 'true')
 
@@ -308,12 +353,25 @@ const AuthenticatedShell = () => {
     setSkipped(true)
   }
 
+  // The login can also end while the app is open (or in another tab): Supabase
+  // reports SIGNED_OUT, and re-checking goes to /login instead of leaving
+  // screens that quietly load nothing. The timeout is because Supabase's
+  // callback must finish before its own functions are called again.
+  useEffect(() => {
+    const { data } = supabaseClient.auth.onAuthStateChange((event) => {
+      if (event === 'SIGNED_OUT') setTimeout(() => invalidateAuthStore(), 0)
+    })
+    return () => data.subscription.unsubscribe()
+  }, [])
+
   if (isLoading || needsPassword === null) return <PageLoading />
+  if (identity === undefined) return <CouldNotCheck />
+  if (identity === null) return <LoginEnded />
   if (needsPassword && !skipped) {
     return <UpdatePassword onSkip={dismissPasswordPrompt} onSuccess={dismissPasswordPrompt} />
   }
 
-  switch (identity?.role) {
+  switch (identity.role) {
     case 'admin':
       return <AdminRoutes />
     case 'scheduler':
@@ -321,7 +379,7 @@ const AuthenticatedShell = () => {
     case 'coach':
       return <CoachRoutes />
     default:
-      return <NoAccess email={identity?.email ?? ''} />
+      return <NoAccess email={identity.email} />
   }
 }
 
