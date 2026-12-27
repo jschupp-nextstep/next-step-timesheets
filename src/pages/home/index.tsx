@@ -19,8 +19,10 @@ import {
   WalletOutlined,
   CarryOutOutlined,
   UserOutlined,
+  WarningOutlined,
 } from '@ant-design/icons'
 import { TileGrid, type TileSection } from '../../components/TileGrid'
+import { useUsingDefault } from '../../utility/useUsingDefault'
 
 // Admin landing page (Justin, 2026-10-16): one tile per screen, grouped by
 // the job it's part of, instead of landing on the Coaches list.
@@ -117,6 +119,12 @@ const SECTIONS: TileSection[] = [
         icon: <WalletOutlined />,
       },
       {
+        to: '/using-default',
+        title: 'Using the default',
+        description: 'Coaches with upcoming or unpaid sessions in a program they have no rate for. Set the real rate.',
+        icon: <WarningOutlined />,
+      },
+      {
         to: '/weekly-rates',
         title: 'Weekly Rates',
         description: 'Coaches paid a set amount per week instead of by the hour.',
@@ -167,11 +175,19 @@ const SECTIONS: TileSection[] = [
   },
 ]
 
-export const Home = () => (
-  <div>
-    <Typography.Title level={3} style={{ marginTop: 0 }}>
-      Next Step Timesheets
-    </Typography.Title>
-    <TileGrid sections={SECTIONS} />
-  </div>
-)
+export const Home = () => {
+  const { rows, error } = useUsingDefault()
+  const badge = error ? "couldn't count" : rows?.length ? String(rows.length) : undefined
+  const sections = SECTIONS.map((s) => ({
+    ...s,
+    tiles: s.tiles.map((t) => (t.to === '/using-default' ? { ...t, badge } : t)),
+  }))
+  return (
+    <div>
+      <Typography.Title level={3} style={{ marginTop: 0 }}>
+        Next Step Timesheets
+      </Typography.Title>
+      <TileGrid sections={sections} />
+    </div>
+  )
+}

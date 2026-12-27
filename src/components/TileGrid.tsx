@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react'
-import { Card, Col, Row, Typography } from 'antd'
+import { Card, Col, Row, Tag, Typography } from 'antd'
 import { Link } from 'react-router'
 
-export type Tile = { to: string; title: string; description: string; icon: ReactNode }
+export type Tile = { to: string; title: string; description: string; icon: ReactNode; badge?: string }
 export type TileSection = { title?: string; tiles: Tile[] }
 
 // Home-page tiles (admin, coach, scheduler): one clickable card per screen,
@@ -27,6 +27,11 @@ export const TileGrid = ({ sections }: { sections: TileSection[] }) => (
                       <Typography.Text strong style={{ fontSize: 15 }}>
                         {tile.title}
                       </Typography.Text>
+                      {tile.badge && (
+                        <Tag color="orange" style={{ marginInlineStart: 8, marginInlineEnd: 0 }}>
+                          {tile.badge}
+                        </Tag>
+                      )}
                       <Typography.Paragraph type="secondary" style={{ margin: '4px 0 0', fontSize: 13 }}>
                         {tile.description}
                       </Typography.Paragraph>

@@ -3,6 +3,7 @@ import { App, DatePicker, InputNumber, Modal, Space, Typography } from 'antd'
 import type { Dayjs } from 'dayjs'
 
 import { supabaseClient } from '../utility/supabaseClient'
+import { useRefreshRates } from '../utility/useRefreshRates'
 
 export type ChangingRate = { id: string; hourly_rate: number; coachName: string; programName: string }
 
@@ -20,6 +21,7 @@ export const ChangeRateModal = ({
   onDone: () => void
 }) => {
   const { message } = App.useApp()
+  const refreshRates = useRefreshRates()
   const [newRate, setNewRate] = useState<number | null>(null)
   const [fromDate, setFromDate] = useState<Dayjs | null>(null)
   const [busy, setBusy] = useState(false)
@@ -43,6 +45,7 @@ export const ChangeRateModal = ({
         return
       }
       message.success(`${rate.coachName}: $${newRate} from ${fromDate.format('MMM D, YYYY')}`)
+      refreshRates()
       onDone()
     } finally {
       setBusy(false)

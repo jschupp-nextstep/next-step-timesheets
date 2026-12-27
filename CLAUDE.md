@@ -107,7 +107,7 @@ Considered "polish the existing Sheets/Apps Script system with a nicer frontend"
   record to their Supabase Auth login by match, no manually-copied user ID) and `pay_type`
   (`1099`/`w2`, default `1099` — drives which Zoho Books accounts a coach's pay routes to)
 - `programs` — Annual Program, Town Sessions, Futsal, Pathway, 1v1, Camp, plus several added
-  during the build (Office Hours, Set-up/Break-down, Stipend, Coaching, Camp-Half/Full Day,
+  during the build (Office Hours, Set-up/Break-down, Stipend, Default rate (was "Coaching"), Camp-Half/Full Day,
   Nurse-Half/Full Day, Reimbursement). Gained `entry_mode` (`session` / `direct_time` /
   `direct_flat` / `admin_only` / `backend_only` / `reimbursement`) — drives which coach-facing UI
   flow, if any, a program uses (see below)
@@ -123,8 +123,8 @@ Considered "polish the existing Sheets/Apps Script system with a nicer frontend"
 - `timesheet_entries` — coach + event (nullable) + location (nullable) + status + notes + payment
   status/paid date — replaces the Master tab. Gained `flat_amount` (captures a dollar amount at
   creation time for flat-fee/reimbursement entries, rather than recomputing from current rates)
-- `rates` — coach + program → hourly rate, same fallback logic as current system (exact match,
-  then that coach's "Coaching" rate, never any other program's rate, never a silent $0)
+- `rates` — coach + program → hourly rate. No rate for the program → the coach's default: the one an
+  admin set, else their lowest hourly rate that day; never a silent $0 (see "Default rates" below)
 - `one_v_one_rates` — flat session fee per coach, plus an optional oversight coach + oversight fee
 - `oversight_approvals` — new table, not in the original plan: not every 1v1 session with an
   oversight coach configured actually had oversight happen, so an admin confirms each one
@@ -157,8 +157,8 @@ Break-down, Stipend) is **never shown to a coach at all** — an admin has to en
 the generic Timesheet Entries admin screen (`/entries/create` — which, despite this line predating
 it, didn't actually exist until the cutover work on 2026-10-12; before that the admin screen was
 list/edit only); there is no coach-initiated request/approval flow for
-this, unlike the oversight-fee pattern above. `backend_only` (Coaching) isn't a loggable entry
-type on either side — it exists purely as the rate-lookup fallback target.
+this, unlike the oversight-fee pattern above. `backend_only` (Default rate, formerly
+"Coaching") isn't a loggable entry type on either side — it only holds a coach's set default rate.
 
 ### Confirmed feature scope (beyond core log-a-session flow)
 - **Date picker for past/current days**, not just "today" — coaches log Tuesday's session on
@@ -228,7 +228,7 @@ until the push landed. Practical checklist before handing over a migration:
 Phases 0–4 are complete and deployed (GitHub Actions → GitHub Pages on every push to `main`).
 The app is in real use: admin CRUD for all reference data, coach login (magic link + password) and
 self-service session logging/editing, a Sprocket calendar importer, Reconciliation, Payment Due,
-and a combined Zoho Books export. Full schema is in `supabase/migrations/0001`–`0040` (0040 written 2026-11-22, not yet run), applied
+and a combined Zoho Books export. Full schema is in `supabase/migrations/0001`–`0046` (0045 run 2026-12-27; 0046 not yet run, it waits for the deploy), applied
 manually via the Supabase SQL Editor (no working Supabase CLI auth as of this session — a
 migration file existing here doesn't guarantee nothing else was changed directly in the dashboard,
 worth a spot-check if that's ever suspected).
@@ -328,8 +328,9 @@ coaches aren't actually logging in yet — the app's real use so far is admin-si
   starting Mon 10/19): 10/5–10/18 (covers the 10/7 cutover), then 10/19–11/1 through
   12/28–1/10/2027. Before this the table was empty, so every date was Band C and no coach could log
   or Confirm hours on a calendar session. 2027 periods added 2026-11-22 through 1/9/2028.
-- "Allow new users to sign up" is **off** in Supabase Auth (turned off 2026-10-12), so every login
-  must be created deliberately: the script above, or Authentication → Users → Add user.
+- "Allow new users to sign up" is **on** in Supabase Auth (it was off from 2026-10-12): a coach's
+  login is made the first time they ask for a code. A login whose email is on no roster still reads
+  nothing (`has_app_role()`) and gets the "no access" screen.
 
 ### Sprocket fall import upgrade (2026-10-15, `0030_sprocket_ids.sql`)
 
@@ -1072,6 +1073,32 @@ new coach-facing surface" — the new page just needed to live under `AdminRoute
 `/sprocket-import` does. No migration, no RLS change, for this entire feature.
 
 ---
+
+## Default rates (2026-12-27, `0045_default_rate_basis.sql`, `0046_rename_coaching_default_rate.sql`)
+
+Replaces the old "fall back to the Coaching rate" rule; older notes below that mention it are history.
+- **Order for an hourly entry** (`computeAmount` + `buildRateBook`, `src/utility/payroll.ts`): the
+  rate for that coach + program ($0 counts: Kevin's Futsal is $0 on purpose, he's on a profit share) →
+  the default an admin set → the coach's lowest hourly rate on the session's date (skips $0, inactive
+  and out-of-date rates, and never counts 1v1, reimbursement, Stipend or Adjustment) → "No rate",
+  which can't be marked paid. Used by Payment Due, the Zoho export and Edit Entry; worked out on load.
+- **The set default lives in the old "Coaching" program**, renamed "Default rate" by 0046. Code finds
+  it by `code = 'COACH'` (`isDefaultRateProgram`), **never by name — don't change that code** on the
+  Programs screen. The rate import accepts "Coaching" or "Default rate". Existing Coaching rates were
+  left alone and count as set defaults; Justin clears them after Nick checks the rates.
+- Coach page: `DefaultRateCard` ("$30 (lowest rate, from Annual Program)" / "$25 (set by you)"), with
+  Set / Change from a date / Go back to the lowest (ends the rows, or turns off ones not started yet).
+- Payment Due: orange tag per default used, and "No rate", both open `SetRateModal` (new rate from the
+  earliest unpaid session without one; stops the day before any later rate). "Mark all paid" lists
+  every default used before paying. Saved as `paid_rate_basis = 'default'`; `coaching_fallback` stays
+  valid for older payments. Which kind of default it was isn't saved.
+- **Using the default** (`/using-default`, admin only, count on Home): coach + program pairs with an
+  upcoming assigned session or a payable unpaid entry and no rate of their own (`findUsingDefault`,
+  tested). Sessions a weekly rate covers are left out.
+- Rates saved outside Refine (rpc, direct insert) must call `useRefreshRates()`, or other screens keep
+  the cached rates for a few minutes.
+- **Run order:** 0045 before the push; 0046 only after the deploy is live.
+- **AP Futsal** (code `APF`) is a program too: paid for scheduled time only (no minutes before start).
 
 ## Payroll lessons (Oct 2026) — R1–R9
 

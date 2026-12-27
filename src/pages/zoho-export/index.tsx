@@ -4,7 +4,7 @@ import { Alert, App, Button, Card, DatePicker, Space, Table, Typography } from '
 import { Link } from 'react-router'
 import dayjs from 'dayjs'
 
-import { buildRateLookup, computeAmount, type OneVOneRateRow, type RateRow } from '../../utility/payroll'
+import { buildRateBook, computeAmount, type OneVOneRateRow, type RateProgram, type RateRow } from '../../utility/payroll'
 import { splitWeekly, type WeeklyPayment, type WeeklyRate } from '../../utility/weeklyPay'
 import { useAppSettings } from '../../utility/appSettings'
 import {
@@ -33,7 +33,6 @@ type EntryRow = {
   coaches: { name: string; pay_type: '1099' | 'w2' } | null
   programs: { name: string; entry_mode: string } | null
 }
-type ProgramRow = { id: string; name: string }
 
 // Zoho account display strings, exact -- per the bookkeeping reference,
 // a mismatch (including em dash vs hyphen, spacing, pluralization) either
@@ -142,18 +141,17 @@ export const ZohoExport = () => {
     filters: [{ field: 'is_active', operator: 'eq', value: true }],
     pagination: { pageSize: 200 },
   })
-  const { result: programsResult } = useList<ProgramRow>({ resource: 'programs', pagination: { pageSize: 100 } })
+  const { result: programsResult } = useList<RateProgram>({ resource: 'programs', pagination: { pageSize: 100 } })
 
   // Date-aware (R8 rate history): each entry is priced at the rate in
   // effect on its own date.
-  const ratesByCoachProgram = useMemo(() => buildRateLookup(ratesResult?.data ?? []), [ratesResult?.data])
+  const rateBook = useMemo(
+    () => buildRateBook(ratesResult?.data ?? [], programsResult?.data ?? []),
+    [ratesResult?.data, programsResult?.data],
+  )
   const oneVOneByCoach = useMemo(
     () => new Map((oneVOneResult?.data ?? []).map((r) => [r.coach_id, r])),
     [oneVOneResult?.data],
-  )
-  const coachingProgramId = useMemo(
-    () => (programsResult?.data ?? []).find((p) => p.name === 'Coaching')?.id,
-    [programsResult?.data],
   )
 
   const entries1099 = useMemo(
@@ -186,9 +184,9 @@ export const ZohoExport = () => {
     () =>
       hourly1099.map((entry) => ({
         entry,
-        ...computeAmount(entry, ratesByCoachProgram, coachingProgramId, oneVOneByCoach),
+        ...computeAmount(entry, rateBook, oneVOneByCoach),
       })),
-    [hourly1099, ratesByCoachProgram, coachingProgramId, oneVOneByCoach],
+    [hourly1099, rateBook, oneVOneByCoach],
   )
 
   const included = computed.filter((c) => !c.missingRate)

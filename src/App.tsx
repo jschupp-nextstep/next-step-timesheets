@@ -69,6 +69,7 @@ const ScheduleEvent = lazy(() =>
   import('./pages/schedule-event').then((m) => ({ default: m.ScheduleEvent })),
 )
 const Schedule = lazy(() => import('./pages/scheduler/schedule').then((m) => ({ default: m.Schedule })))
+const UsingDefault = lazy(() => import('./pages/using-default').then((m) => ({ default: m.UsingDefault })))
 const WeeklyRateList = lazy(() => import('./pages/weekly-rates/list').then((m) => ({ default: m.WeeklyRateList })))
 const WeeklyRateCreate = lazy(() =>
   import('./pages/weekly-rates/create').then((m) => ({ default: m.WeeklyRateCreate })),
@@ -167,6 +168,7 @@ const AdminRoutes = () => (
         <Route path="create" element={<RateCreate />} />
         <Route path="edit/:id" element={<RateEdit />} />
       </Route>
+      <Route path="/using-default" element={<UsingDefault />} />
       <Route path="/weekly-rates">
         <Route index element={<WeeklyRateList />} />
         <Route path="create" element={<WeeklyRateCreate />} />
@@ -436,6 +438,11 @@ function App() {
                   create: '/rates/create',
                   edit: '/rates/edit/:id',
                   meta: { label: 'Rates' },
+                },
+                {
+                  name: 'using-default',
+                  list: '/using-default',
+                  meta: { label: 'Using the default' },
                 },
                 {
                   name: 'weekly_rates',

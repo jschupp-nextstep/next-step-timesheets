@@ -21,6 +21,7 @@ import { DownloadOutlined, UploadOutlined } from '@ant-design/icons'
 import dayjs, { type Dayjs } from 'dayjs'
 import { Link } from 'react-router'
 
+import { useRefreshRates } from '../../utility/useRefreshRates'
 import {
   buildImportPlan,
   normalizeName,
@@ -42,8 +43,8 @@ const NEW = '__new'
 // either row; blank Initials are made from the name).
 const TEMPLATE = [
   'Coach Name,Program Type,Hourly Rate,Initials,Email,Pay Type,Staff Type',
-  'Keith Thompson,Coaching,40,,,,',
-  'Pat Example,Coaching,30,PE,pat@example.com,1099,Coach',
+  'Keith Thompson,Annual Program,40,,,,',
+  'Pat Example,Annual Program,30,PE,pat@example.com,1099,Coach',
   'Pat Example,Camp-Full Day,25,,,,',
   'Sam Example,Nurse-Full Day,45,SE,,1099,Nurse',
 ].join('\n')
@@ -77,9 +78,10 @@ export const CoachImport = () => {
     sorters: [{ field: 'name', order: 'asc' }],
     pagination: { pageSize: 1000 },
   })
+  const refreshRates = useRefreshRates()
   const { result: programsResult } = useList<ProgramRef>({
     resource: 'programs',
-    meta: { select: 'id, name' },
+    meta: { select: 'id, name, code' },
     pagination: { pageSize: 200 },
   })
   const { result: ratesResult, query: ratesQuery } = useList<RateRef>({
@@ -136,6 +138,7 @@ export const CoachImport = () => {
     setProgress(null)
     coachesQuery.refetch()
     ratesQuery.refetch()
+    refreshRates()
     window.scrollTo({ top: 0 })
   }
 
@@ -193,13 +196,13 @@ export const CoachImport = () => {
         Paste rows from a spreadsheet, or upload a CSV, with columns <strong>Coach Name</strong>, <strong>Program Type</strong>,{' '}
         <strong>Hourly Rate</strong>. Optional columns for new coaches: <strong>Initials</strong>, <strong>Email</strong>,{' '}
         <strong>Pay Type</strong> (1099 or W-2), <strong>Staff Type</strong> (Coach, Nurse, or Operations). One row per rate; program names must match{' '}
-        <Link to="/programs">Programs</Link>. Nothing is saved until you confirm.
+        <Link to="/programs">Programs</Link>. A <strong>Default rate</strong> row (or Coaching, its old name) sets a coach's default. Nothing is saved until you confirm.
       </Typography.Paragraph>
 
       <Card size="small" style={{ marginBottom: 16 }}>
         <Input.TextArea
           rows={8}
-          placeholder={'Coach Name\tProgram Type\tHourly Rate\nKeith Thompson\tCoaching\t40'}
+          placeholder={'Coach Name\tProgram Type\tHourly Rate\nKeith Thompson\tAnnual Program\t40'}
           value={text}
           onChange={(e) => setText(e.target.value)}
           style={{ fontFamily: 'monospace' }}

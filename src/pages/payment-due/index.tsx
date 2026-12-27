@@ -1,12 +1,24 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { useList } from '@refinedev/core'
 import { Alert, App, Button, Card, Collapse, DatePicker, Popconfirm, Segmented, Space, Table, Tag, Typography } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
+import { EditOutlined } from '@ant-design/icons'
 import dayjs from 'dayjs'
 import { Link } from 'react-router'
 
 import { supabaseClient } from '../../utility/supabaseClient'
-import { buildRateLookup, computeAmount, type OneVOneRateRow, type PaidRateBasis, type RateRow } from '../../utility/payroll'
+import {
+  buildRateBook,
+  computeAmount,
+  defaultSource,
+  describeDefault,
+  isDefaultBasis,
+  type DefaultRate,
+  type OneVOneRateRow,
+  type PaidRateBasis,
+  type RateProgram,
+  type RateRow,
+} from '../../utility/payroll'
 import { useAppSettings } from '../../utility/appSettings'
 import {
   formatRange,
@@ -19,8 +31,9 @@ import {
 } from '../../utility/payrollFilters'
 import { EntryFlagActions } from '../../components/EntryFlagActions'
 import { EntryThread } from '../../components/EntryThread'
+import { SetRateModal, type SettingRate } from '../../components/SetRateModal'
 import { ADMIN_FLAG_LABEL, threadState, type EntryMessage } from '../../utility/entryFlags'
-import { splitWeekly, type WeeklyPayment } from '../../utility/weeklyPay'
+import { splitWeekly, weeklyRateFor, type WeeklyPayment } from '../../utility/weeklyPay'
 import { WeeklyPaidHistory, WeeklyPayCard, type WeeklyRateWithNames } from './WeeklyPayCard'
 import { AdjustmentButton } from './AdjustmentButton'
 import { useDoublePayFlags } from '../../utility/useDoublePay'
@@ -49,12 +62,11 @@ type EntryRow = {
   programs: { name: string; entry_mode: string } | null
 }
 
-type ProgramRow = { id: string; name: string }
-
-// fallback: some amount here used the coach's Coaching rate (pending) or
-// was paid at it (paid history). unrecorded: a paid entry from before R8,
+// defaults: the default rate(s) pending amounts here use, by description.
+// paidDefault: something here was paid at a default (paid history).
+// needsRate: a rate would fix the "No rate" (not a missing 1v1 fee or hours). unrecorded: a paid entry from before R8,
 // with no saved amount -- shown as such, never recomputed from today's rates.
-type Cell = { hours: number | null; amount: number; missingRate: boolean; fallback: boolean; unrecorded: boolean }
+type Cell = { hours: number | null; amount: number; missingRate: boolean; needsRate: boolean; defaults: Map<string, DefaultRate>; paidDefault: boolean; unrecorded: boolean }
 
 type CoachSummaryRow = {
   coachId: string
@@ -64,6 +76,15 @@ type CoachSummaryRow = {
   hasMissingRate: boolean
   entryIds: string[]
 }
+
+// A tag that opens the rate form. A real button, so it works from the keyboard.
+const TagButton = ({ color, onClick, children }: { color: string; onClick: () => void; children: ReactNode }) => (
+  <button type="button" onClick={onClick} style={{ background: 'none', border: 0, padding: 0, font: 'inherit', cursor: 'pointer' }}>
+    <Tag color={color} style={{ marginInlineEnd: 0, maxWidth: 150, whiteSpace: 'normal', textAlign: 'right' }}>
+      {children} <EditOutlined />
+    </Tag>
+  </button>
+)
 
 export const PaymentDue = () => {
   const { message, modal } = App.useApp()
@@ -106,7 +127,7 @@ export const PaymentDue = () => {
     filters: [{ field: 'is_active', operator: 'eq', value: true }],
     pagination: { pageSize: 200 },
   })
-  const { result: programsResult } = useList<ProgramRow>({
+  const { result: programsResult } = useList<RateProgram>({
     resource: 'programs',
     pagination: { pageSize: 100 },
   })
@@ -159,14 +180,13 @@ export const PaymentDue = () => {
 
   // Date-aware (R8 rate history): each entry is priced at the rate in
   // effect on its own date.
-  const ratesByCoachProgram = useMemo(() => buildRateLookup(ratesResult?.data ?? []), [ratesResult?.data])
+  const rateBook = useMemo(
+    () => buildRateBook(ratesResult?.data ?? [], programsResult?.data ?? []),
+    [ratesResult?.data, programsResult?.data],
+  )
   const oneVOneByCoach = useMemo(
     () => new Map((oneVOneResult?.data ?? []).map((r) => [r.coach_id, r])),
     [oneVOneResult?.data],
-  )
-  const coachingProgramId = useMemo(
-    () => (programsResult?.data ?? []).find((p) => p.name === 'Coaching')?.id,
-    [programsResult?.data],
   )
   const adjustmentProgramId = useMemo(
     () => (programsResult?.data ?? []).find((p) => p.name === 'Adjustment')?.id,
@@ -228,23 +248,27 @@ export const PaymentDue = () => {
       // Paid history shows what was actually saved at payment (R8); only
       // pending entries are priced from current rates.
       const isPaid = statusFilter === 'paid'
-      const computed = isPaid ? null : computeAmount(entry, ratesByCoachProgram, coachingProgramId, oneVOneByCoach)
+      const computed = isPaid ? null : computeAmount(entry, rateBook, oneVOneByCoach)
       const amount = isPaid ? (entry.paid_amount ?? 0) : computed!.amount
       const missingRate = isPaid ? false : computed!.missingRate
-      const fallback = (isPaid ? entry.paid_rate_basis : computed!.basis) === 'coaching_fallback'
       const unrecorded = isPaid && entry.paid_amount == null
       const existing = row.byProgram.get(entry.program_id) ?? {
         hours: null,
         amount: 0,
         missingRate: false,
-        fallback: false,
+        needsRate: false,
+        defaults: new Map<string, DefaultRate>(),
+        paidDefault: false,
         unrecorded: false,
       }
+      if (computed?.defaultRate) existing.defaults.set(describeDefault(computed.defaultRate), computed.defaultRate)
       row.byProgram.set(entry.program_id, {
         hours: entry.hours != null ? (existing.hours ?? 0) + entry.hours : existing.hours,
         amount: existing.amount + amount,
         missingRate: existing.missingRate || missingRate,
-        fallback: existing.fallback || fallback,
+        needsRate: existing.needsRate || computed?.missing === 'rate',
+        defaults: existing.defaults,
+        paidDefault: existing.paidDefault || (isPaid && isDefaultBasis(entry.paid_rate_basis)),
         unrecorded: existing.unrecorded || unrecorded,
       })
       row.total += amount
@@ -252,7 +276,7 @@ export const PaymentDue = () => {
       row.entryIds.push(entry.id)
     }
     return Array.from(byCoach.values()).sort((a, b) => a.coachName.localeCompare(b.coachName))
-  }, [hourlyEntries, ratesByCoachProgram, coachingProgramId, oneVOneByCoach, statusFilter])
+  }, [hourlyEntries, rateBook, oneVOneByCoach, statusFilter])
 
   // Once every payable entry in the range is paid, that range is done --
   // advance paid_through_date so next time Payment Due opens on the next
@@ -293,7 +317,7 @@ export const PaymentDue = () => {
       const rows = entries
         .filter((e) => row.entryIds.includes(e.id))
         .map((e) => {
-          const r = computeAmount(e, ratesByCoachProgram, coachingProgramId, oneVOneByCoach)
+          const r = computeAmount(e, rateBook, oneVOneByCoach)
           return { id: e.id, paid_rate: r.rate, paid_amount: r.amount, paid_rate_basis: r.basis }
         })
       const { error } = await supabaseClient.rpc('mark_entries_paid', {
@@ -314,11 +338,66 @@ export const PaymentDue = () => {
     }
   }
 
+  // Opens the rate form for one coach and program, starting from the earliest
+  // unpaid session that has no rate of its own -- in this range or not.
+  const [settingRate, setSettingRate] = useState<SettingRate | null>(null)
+  const openSetRate = (coachId: string, coachName: string, programId: string, programName: string, now: string) => {
+    const from = [...entries, ...held, ...onHold, ...onCanceledSession, ...beforeRange, ...afterRange]
+      .filter(
+        (e) =>
+          e.coach_id === coachId &&
+          e.program_id === programId &&
+          e.flat_amount == null &&
+          !rateBook.rateFor(coachId, programId, e.entry_date) &&
+          !weeklyRateFor(e, weeklyRates),
+      )
+      .map((e) => e.entry_date)
+      .sort()[0]
+    setSettingRate({ coachId, coachName, programId, programName, from, now })
+  }
+
+  // What "Mark all paid" would pay from a default, one line per program and
+  // default, for the confirmation.
+  const defaultLines = (row: CoachSummaryRow) => {
+    const lines = new Map<string, { program: string; source: string; hours: number; amount: number }>()
+    for (const e of hourlyEntries) {
+      if (e.coach_id !== row.coachId) continue
+      const r = computeAmount(e, rateBook, oneVOneByCoach)
+      if (!r.defaultRate) continue
+      const source = describeDefault(r.defaultRate)
+      const key = `${e.program_id}|${source}`
+      const line = lines.get(key) ?? { program: e.programs?.name ?? '—', source, hours: 0, amount: 0 }
+      line.hours += e.hours ?? 0
+      line.amount += r.amount
+      lines.set(key, line)
+    }
+    return [...lines.entries()].map(([key, line]) => ({ key, ...line }))
+  }
+
   const confirmMarkPaid = (row: CoachSummaryRow) => {
+    const usingDefault = defaultLines(row)
+    const summary = `${row.entryIds.length} ${row.entryIds.length === 1 ? 'entry' : 'entries'} dated ${formatRange(range)}, totaling $${row.total.toFixed(2)}. Entries outside this range aren't affected.`
     modal.confirm({
       title: `Mark ${row.coachName} paid?`,
-      content: `${row.entryIds.length} ${row.entryIds.length === 1 ? 'entry' : 'entries'} dated ${formatRange(range)}, totaling $${row.total.toFixed(2)}. Entries outside this range aren't affected.`,
-      okText: 'Mark paid',
+      width: usingDefault.length > 0 ? 520 : undefined,
+      content:
+        usingDefault.length === 0 ? (
+          summary
+        ) : (
+          <>
+            <Typography.Paragraph>{summary}</Typography.Paragraph>
+            <Typography.Text strong>These have no rate of their own and use the default:</Typography.Text>
+            <ul style={{ paddingInlineStart: 20 }}>
+              {usingDefault.map((l) => (
+                <li key={l.key}>
+                  {l.program}: {l.hours.toFixed(2)} hrs at {l.source}, ${l.amount.toFixed(2)}
+                </li>
+              ))}
+            </ul>
+            <Typography.Text>To use a different rate, cancel and click the orange tag.</Typography.Text>
+          </>
+        ),
+      okText: usingDefault.length > 0 ? 'Pay at the default rate' : 'Mark paid',
       onOk: () => markPaid(row),
     })
   }
@@ -376,18 +455,34 @@ export const PaymentDue = () => {
           },
           {
             title: '$',
-            width: 100,
+            width: 110,
             align: 'right',
             render: (_, row) => {
               const cell = row.byProgram.get(program.id)
               if (!cell) return '—'
-              if (cell.missingRate) return <Tag color="red">No rate</Tag>
+              if (cell.missingRate) {
+                if (!cell.needsRate) return <Tag color="red">No rate</Tag>
+                return (
+                  <TagButton color="red" onClick={() => openSetRate(row.coachId, row.coachName, program.id, program.name, 'no rate')}>
+                    No rate
+                  </TagButton>
+                )
+              }
               return (
                 <Space direction="vertical" size={0} align="end">
                   <span>${cell.amount.toFixed(2)}</span>
-                  {cell.fallback && (
+                  {[...cell.defaults].map(([label, d]) => (
+                    <TagButton
+                      key={label}
+                      color="orange"
+                      onClick={() => openSetRate(row.coachId, row.coachName, program.id, program.name, label)}
+                    >
+                      Default ${d.rate} · {defaultSource(d)}
+                    </TagButton>
+                  ))}
+                  {cell.paidDefault && (
                     <Tag color="orange" style={{ marginInlineEnd: 0 }}>
-                      Coaching rate
+                      Default rate
                     </Tag>
                   )}
                   {cell.unrecorded && (
@@ -433,10 +528,9 @@ export const PaymentDue = () => {
       <Typography.Title level={3}>Payment Due</Typography.Title>
       <Typography.Paragraph type="secondary">
         Aggregated by coach, one Hours/$ column pair per program, for the dates selected below. A
-        coach+program combination with no rate on file shows "No rate" instead of a silent $0 -- add
-        the missing rate before marking that coach paid (the button disables until every cell
-        resolves). "Coaching rate" means the coach has no rate for that program and their Coaching rate is
-        being used -- check it's right before paying. Paid history shows the amounts saved when each
+        coach with no rate for a program is paid their default: the one you set, or else their lowest
+        hourly rate. Those amounts have an orange tag; click it to set the real rate. "No rate" means there's
+        no rate at all, so that coach can't be marked paid until you click it and add one. Paid history shows the amounts saved when each
         entry was paid; entries paid before amounts were recorded show "Not recorded".
       </Typography.Paragraph>
 
@@ -541,6 +635,8 @@ export const PaymentDue = () => {
           bordered
         />
       </Card>
+
+      <SetRateModal target={settingRate} onClose={() => setSettingRate(null)} onDone={() => setSettingRate(null)} />
 
       {statusFilter === 'paid' && (
         <WeeklyPaidHistory

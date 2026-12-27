@@ -52,6 +52,19 @@ describe('suggestInitials', () => {
   })
 })
 
+describe('the default rate in a sheet', () => {
+  it('is matched by its old name or its new one, whatever the program is called now', () => {
+    for (const programName of ['Coaching', 'Default rate']) {
+      const renamed = [{ id: 'p1', name: programName, code: 'COACH' }, ...programs.slice(1)]
+      for (const label of ['Coaching', 'default rate']) {
+        const plan = buildImportPlan(parseCoachRates(`Keith Thompson,${label},45`).rows, coaches, renamed, rates, {}, TODAY)
+        expect(plan.unknownPrograms).toEqual([])
+        expect(plan.rates).toEqual([expect.objectContaining({ programId: 'p1', status: 'changed', rate: 45 })])
+      }
+    }
+  })
+})
+
 describe('buildImportPlan', () => {
   const rows = parseCoachRates(
     [

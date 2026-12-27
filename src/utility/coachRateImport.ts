@@ -1,5 +1,6 @@
 import Papa from 'papaparse'
 
+import { isDefaultRateProgram } from './payroll'
 import { parseStaffType, type StaffType } from './staffType'
 
 // Coaches & rates import (Justin, 2026-11-01): paste the rates sheet
@@ -113,7 +114,7 @@ export function suggestInitials(name: string): string {
 }
 
 export type CoachRef = { id: string; name: string; is_active: boolean }
-export type ProgramRef = { id: string; name: string }
+export type ProgramRef = { id: string; name: string; code?: string }
 export type RateRef = {
   id: string
   coach_id: string
@@ -201,7 +202,12 @@ export function buildImportPlan(
   today: string,
 ): ImportPlan {
   const coachByName = new Map(coaches.map((c) => [normalizeName(c.name), c]))
-  const programByName = new Map(programs.map((p) => [normalizeName(p.name), p]))
+  // Sheets may call the default rate by its old name or its new one.
+  const defaultProgram = programs.find(isDefaultRateProgram)
+  const programByName = new Map<string, ProgramRef>([
+    ...(defaultProgram ? (['coaching', 'default rate'] as const).map((n): [string, ProgramRef] => [n, defaultProgram]) : []),
+    ...programs.map((p): [string, ProgramRef] => [normalizeName(p.name), p]),
+  ])
 
   const unknownPrograms = new Map<string, { name: string; rows: number[] }>()
   const unmatched = new Map<string, { name: string; rows: number[] }>()

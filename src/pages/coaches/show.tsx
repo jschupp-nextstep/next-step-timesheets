@@ -21,12 +21,15 @@ import { Link, useParams } from 'react-router'
 
 import { ChangeRateModal, type ChangingRate } from '../../components/ChangeRateModal'
 import { currentRate, type RateRef } from '../../utility/coachRateImport'
+import { isDefaultRateProgram } from '../../utility/payroll'
 import { supabaseClient } from '../../utility/supabaseClient'
+import { useRefreshRates } from '../../utility/useRefreshRates'
 import { weeklyCoverLabel } from '../../utility/weeklyPay'
+import { DefaultRateCard } from './DefaultRateCard'
 import { STAFF_TYPE_COLOR, STAFF_TYPE_LABEL, type StaffType } from '../../utility/staffType'
 
 type Coach = { id: string; name: string; initials: string; email: string | null; pay_type: '1099' | 'w2'; is_active: boolean; staff_type: StaffType }
-type Program = { id: string; name: string; entry_mode: string; is_active: boolean }
+type Program = { id: string; name: string; code: string; entry_mode: string; is_active: boolean }
 type OneVOne = { id: string; session_fee: number; oversight_fee: number | null; is_active: boolean; oversight: { name: string } | null }
 type Weekly = {
   id: string
@@ -51,12 +54,13 @@ type ProgramRow = { program: Program; current: RateRef | null; history: RateRef[
 export const CoachShow = () => {
   const { id } = useParams()
   const { message } = App.useApp()
+  const refreshRates = useRefreshRates()
   const today = dayjs().format('YYYY-MM-DD')
 
   const { result: coach, query: coachQuery } = useOne<Coach>({ resource: 'coaches', id })
   const { result: programsResult } = useList<Program>({
     resource: 'programs',
-    meta: { select: 'id, name, entry_mode, is_active' },
+    meta: { select: 'id, name, code, entry_mode, is_active' },
     sorters: [{ field: 'name', order: 'asc' }],
     pagination: { pageSize: 200 },
   })
@@ -91,7 +95,7 @@ export const CoachShow = () => {
     const byProgram = new Map<string, RateRef[]>()
     for (const r of rates) byProgram.set(r.program_id, [...(byProgram.get(r.program_id) ?? []), r])
     return programs
-      .filter((p) => byProgram.has(p.id))
+      .filter((p) => byProgram.has(p.id) && !isDefaultRateProgram(p))
       .map((program) => {
         const history = [...byProgram.get(program.id)!].sort((a, b) =>
           (b.effective_from ?? '').localeCompare(a.effective_from ?? ''),
@@ -100,11 +104,9 @@ export const CoachShow = () => {
       })
   }, [programs, rates, id, today])
 
-  // Every active program can take a rate (Coaching is the fallback), except
-  // ones that already have a rate today.
-  const addablePrograms = programs.filter((p) => p.is_active && !rows.some((r) => r.program.id === p.id && r.current))
-  const coachingProgram = programs.find((p) => p.name === 'Coaching')
-  const hasCoachingRate = rows.some((r) => r.program.id === coachingProgram?.id && r.current)
+  // Every active program can take a rate, except ones that already have one
+  // today. The default rate has its own card.
+  const addablePrograms = programs.filter((p) => p.is_active && !isDefaultRateProgram(p) && !rows.some((r) => r.program.id === p.id && r.current))
 
   const openAdd = (programId?: string) => {
     setAdding({ programId })
@@ -136,6 +138,7 @@ export const CoachShow = () => {
       }
       message.success(`Added ${money(addRate)}/hr for ${programs.find((p) => p.id === addProgram)?.name}`)
       setAdding(null)
+      refreshRates()
       ratesQuery.refetch()
     } finally {
       setBusy(false)
@@ -167,6 +170,10 @@ export const CoachShow = () => {
         </Descriptions>
       </Card>
 
+      {programsResult && ratesResult && (
+        <DefaultRateCard coach={coach} programs={programs} rates={rates} onChanged={() => ratesQuery.refetch()} />
+      )}
+
       <Card
         size="small"
         title="Hourly rates"
@@ -177,14 +184,6 @@ export const CoachShow = () => {
         }
         style={{ marginBottom: 16 }}
       >
-        {!hasCoachingRate && (
-          <Alert
-            type="info"
-            showIcon
-            style={{ marginBottom: 12 }}
-            message="No Coaching rate. Programs without their own rate below can't be paid for this coach (Payment Due shows them as missing a rate)."
-          />
-        )}
         <Table<ProgramRow>
           size="small"
           rowKey={(r) => r.program.id}
@@ -219,17 +218,7 @@ export const CoachShow = () => {
           columns={[
             {
               title: 'Program',
-              render: (_, r) => (
-                <>
-                  {r.program.name}
-                  {r.program.name === 'Coaching' && (
-                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                      {' '}
-                      (fallback for programs without their own rate)
-                    </Typography.Text>
-                  )}
-                </>
-              ),
+              render: (_, r) => r.program.name,
             },
             {
               title: 'Rate now',

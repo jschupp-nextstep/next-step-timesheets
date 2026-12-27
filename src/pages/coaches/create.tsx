@@ -5,10 +5,12 @@ import { MinusCircleOutlined, PlusOutlined } from '@ant-design/icons'
 import { Link, useNavigate } from 'react-router'
 
 import { supabaseClient } from '../../utility/supabaseClient'
+import { isDefaultRateProgram } from '../../utility/payroll'
+import { useRefreshRates } from '../../utility/useRefreshRates'
 import { suggestInitials } from '../../utility/coachRateImport'
 import { STAFF_TYPE_OPTIONS, type StaffType } from '../../utility/staffType'
 
-type Program = { id: string; name: string; is_active: boolean }
+type Program = { id: string; name: string; code: string; is_active: boolean }
 type Values = {
   name: string
   initials: string
@@ -26,17 +28,17 @@ export const CoachCreate = () => {
   const navigate = useNavigate()
   const [form] = Form.useForm<Values>()
   const [saving, setSaving] = useState(false)
+  const refreshRates = useRefreshRates()
   const [initialsTouched, setInitialsTouched] = useState(false)
 
   const { result: programsResult } = useList<Program>({
     resource: 'programs',
-    meta: { select: 'id, name, is_active' },
+    meta: { select: 'id, name, code, is_active' },
     filters: [{ field: 'is_active', operator: 'eq', value: true }],
     sorters: [{ field: 'name', order: 'asc' }],
     pagination: { pageSize: 200 },
   })
   const programs = programsResult?.data ?? []
-  const coachingId = programs.find((p) => p.name === 'Coaching')?.id
 
   const save = async (values: Values) => {
     const rates = (values.rates ?? []).filter((r) => r.program_id && r.hourly_rate != null)
@@ -74,6 +76,7 @@ export const CoachCreate = () => {
           navigate(`/coaches/show/${coach.id}`)
           return
         }
+        refreshRates()
       }
       message.success(`Added ${coach.name}${rates.length ? ` with ${rates.length} rate(s)` : ''}`)
       navigate(`/coaches/show/${coach.id}`)
@@ -138,8 +141,8 @@ export const CoachCreate = () => {
 
         <Card size="small" title="Hourly rates" style={{ marginBottom: 16 }}>
           <Typography.Paragraph type="secondary">
-            One per program they work. <strong>Coaching</strong> is used for any program without its own rate. You can
-            add or change rates later on the coach's page.
+            One per program they work. A program without its own rate is paid their lowest rate here, unless you set a
+            default on the coach's page. You can add or change rates there later.
           </Typography.Paragraph>
           <Form.List name="rates">
             {(fields, { add, remove }) => (
@@ -151,7 +154,7 @@ export const CoachCreate = () => {
                         showSearch
                         optionFilterProp="label"
                         placeholder="Program"
-                        options={programs.map((p) => ({ label: p.name, value: p.id }))}
+                        options={programs.filter((p) => !isDefaultRateProgram(p)).map((p) => ({ label: p.name, value: p.id }))}
                       />
                     </Form.Item>
                     <Form.Item name={[field.name, 'hourly_rate']}>
@@ -160,7 +163,7 @@ export const CoachCreate = () => {
                     <MinusCircleOutlined onClick={() => remove(field.name)} />
                   </Space>
                 ))}
-                <Button type="dashed" icon={<PlusOutlined />} onClick={() => add(fields.length === 0 ? { program_id: coachingId } : {})}>
+                <Button type="dashed" icon={<PlusOutlined />} onClick={() => add({})}>
                   Add a rate
                 </Button>
               </>

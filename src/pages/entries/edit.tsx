@@ -5,11 +5,13 @@ import { Alert, DatePicker, Form, Input, InputNumber, Select, TimePicker } from 
 import dayjs, { type Dayjs } from 'dayjs'
 
 import {
-  buildRateLookup,
+  buildRateBook,
   computeAmount,
+  describeDefault,
   PAID_RATE_BASIS_LABEL,
   type OneVOneRateRow,
   type PaidRateBasis,
+  type RateProgram,
   type RateRow,
 } from '../../utility/payroll'
 
@@ -30,8 +32,6 @@ type EntryFormValues = {
   paid_rate: number | null
   paid_amount: number | null
 }
-
-type ProgramRow = { id: string; name: string; entry_mode: string }
 
 // Defined once, outside the component: react-query re-runs an inline
 // `select` on every render, which hands Refine a "new" record each time and
@@ -87,7 +87,7 @@ export const EntryEdit = () => {
     filters: [{ field: 'is_active', operator: 'eq', value: true }],
     pagination: { pageSize: 200 },
   })
-  const { result: programsResult } = useList<ProgramRow>({ resource: 'programs', pagination: { pageSize: 100 } })
+  const { result: programsResult } = useList<RateProgram>({ resource: 'programs', pagination: { pageSize: 100 } })
 
   const form = formProps.form!
   const status = Form.useWatch('status', form)
@@ -110,8 +110,7 @@ export const EntryEdit = () => {
         flat_amount: flatAmount ?? null,
         programs: program ?? null,
       },
-      buildRateLookup(ratesResult?.data ?? []),
-      (programsResult?.data ?? []).find((p) => p.name === 'Coaching')?.id,
+      buildRateBook(ratesResult?.data ?? [], programsResult?.data ?? []),
       new Map((oneVOneResult?.data ?? []).map((r) => [r.coach_id, r])),
     )
   }, [coachId, programId, entryDate, hours, flatAmount, program, ratesResult?.data, oneVOneResult?.data, programsResult?.data])
@@ -220,12 +219,12 @@ export const EntryEdit = () => {
                 message="No rate on file for this coach and program -- enter what was paid by hand."
               />
             )}
-            {computed && !computed.missingRate && computed.basis === 'coaching_fallback' && (
+            {computed?.defaultRate && (
               <Alert
                 style={{ marginBottom: 16 }}
                 type="warning"
                 showIcon
-                message="This coach has no rate for this program, so the amount uses their Coaching rate. Check it's right."
+                message={`This coach has no rate for this program, so the amount uses their default: ${describeDefault(computed.defaultRate)}. Check it's right.`}
               />
             )}
             <Form.Item
