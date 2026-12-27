@@ -228,7 +228,7 @@ until the push landed. Practical checklist before handing over a migration:
 Phases 0–4 are complete and deployed (GitHub Actions → GitHub Pages on every push to `main`).
 The app is in real use: admin CRUD for all reference data, coach login (magic link + password) and
 self-service session logging/editing, a Sprocket calendar importer, Reconciliation, Payment Due,
-and a combined Zoho Books export. Full schema is in `supabase/migrations/0001`–`0046` (0045 run 2026-12-27; 0046 not yet run, it waits for the deploy), applied
+and a combined Zoho Books export. Full schema is in `supabase/migrations/0001`–`0046` (0045 and 0046 run 2026-12-27), applied
 manually via the Supabase SQL Editor (no working Supabase CLI auth as of this session — a
 migration file existing here doesn't guarantee nothing else was changed directly in the dashboard,
 worth a spot-check if that's ever suspected).
@@ -1097,7 +1097,7 @@ Replaces the old "fall back to the Coaching rate" rule; older notes below that m
   tested). Sessions a weekly rate covers are left out.
 - Rates saved outside Refine (rpc, direct insert) must call `useRefreshRates()`, or other screens keep
   the cached rates for a few minutes.
-- **Run order:** 0045 before the push; 0046 only after the deploy is live.
+- **Deployed 2026-12-27:** 0045 run before the push, 0046 after the deploy was live.
 - **AP Futsal** (code `APF`) is a program too: paid for scheduled time only (no minutes before start).
 
 ## Payroll lessons (Oct 2026) — R1–R9
