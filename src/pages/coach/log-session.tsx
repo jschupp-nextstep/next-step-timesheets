@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useGetIdentity, useList, useOne } from '@refinedev/core'
+import { useGetIdentity, useInvalidate, useList, useOne } from '@refinedev/core'
 import { Alert, App, Button, Card, DatePicker, Form, Input, InputNumber, Select, Space, Typography } from 'antd'
 import dayjs, { type Dayjs } from 'dayjs'
 import { Link, useNavigate, useParams } from 'react-router'
@@ -11,7 +11,21 @@ import { FIXED_HOURS_HALF, FIXED_HOURS_FULL, paidWindow, timeSpanHours, resolveE
 import { useCoachPreviousEnd } from '../../utility/coachPreviousSession'
 import { computeBands, classifyDate, type PayPeriod } from '../../utils/payPeriods'
 import { isBeforeCutover, useAppSettings } from '../../utility/appSettings'
+import {
+  claimWindow,
+  dateLabel,
+  easternToday,
+  sessionsOn,
+  timeLabel,
+  type ClaimableSessions,
+  type SessionOption,
+} from '../../utility/claimableSessions'
+import { useClaimableSessions } from '../../utility/useClaimableSessions'
 import { BandCUnstructuredClaimForm } from './BandCUnstructuredClaimForm'
+import { IsItOneOfThese } from './IsItOneOfThese'
+import { EARLIER, OTHER } from './sessionChoice'
+import { SessionPicker } from './SessionPicker'
+import { UnlistedSessionClaim } from './UnlistedSessionClaim'
 
 type ProgramRow = { id: string; name: string; entry_mode: string; paid_early_minutes: number | null }
 type LocationRow = { id: string; name: string; half_day_hours: number | null; full_day_hours: number | null }
@@ -24,6 +38,7 @@ type EventRow = {
   end_time: string | null
   session_name: string | null
   paid_early_minutes: number | null
+  locations?: LocationRow | null
 }
 type TimesheetEntryDetail = {
   id: string
@@ -40,8 +55,6 @@ type TimesheetEntryDetail = {
   status: 'pending' | 'paid'
 }
 
-const OTHER = '__other__'
-
 // 1v1 / Private Training pay is a flat fee looked up by coach (not
 // calculated from these hours) -- but the session length still needs
 // tracking, both for the coach's own record and because a future payroll
@@ -54,6 +67,7 @@ const DIRECT_FLAT_DURATIONS = [
 
 export const LogSession = () => {
   const { message } = App.useApp()
+  const invalidate = useInvalidate()
   const { data: identity } = useGetIdentity<Identity>()
   const coachId = coachIdOf(identity)
   const navigate = useNavigate()
@@ -114,6 +128,14 @@ export const LogSession = () => {
   const [programId, setProgramId] = useState<string | null>(null)
   const [locationId, setLocationId] = useState<string | null>(null)
   const [eventId, setEventId] = useState<string | null>(null)
+  // Session programs (except on Confirm hours) pick from a list: a session's
+  // ID, OTHER, or EARLIER. eventId/locationId follow it for the coach's own
+  // sessions and Other; a session they aren't listed on only sets this.
+  const [choice, setChoice] = useState<string | null>(null)
+  // Other / Earlier ask for the date; false until it's been given.
+  const [dateEntered, setDateEntered] = useState(false)
+  // "Is it one of these?" -> "No, it's something else"
+  const [notOnCalendar, setNotOnCalendar] = useState(false)
   const [otherSessionName, setOtherSessionName] = useState('')
   const [otherStart, setOtherStart] = useState<Dayjs | null>(null)
   const [otherEnd, setOtherEnd] = useState<Dayjs | null>(null)
@@ -159,7 +181,8 @@ export const LogSession = () => {
   const locations = locationsResult?.data ?? []
   const locationsById = useMemo(() => new Map(locations.map((l) => [l.id, l])), [locations])
 
-  const bands = useMemo(() => computeBands(periodsResult?.data ?? [], dayjs().format('YYYY-MM-DD')), [periodsResult?.data])
+  const today = easternToday()
+  const bands = useMemo(() => computeBands(periodsResult?.data ?? [], today), [periodsResult?.data, today])
   const band = useMemo(() => classifyDate(bands, entryDate.format('YYYY-MM-DD')), [bands, entryDate])
 
   useEffect(() => {
@@ -195,6 +218,9 @@ export const LogSession = () => {
         setEventId(editEntry.event_id)
       } else {
         setLocationId(OTHER)
+        setChoice(OTHER)
+        setDateEntered(true)
+        setNotOnCalendar(true) // already said so when logging it
         setOtherSessionName(editEntry.session_name ?? '')
         setOtherStart(editEntry.start_time ? dayjs(`2000-01-01T${editEntry.start_time}`) : null)
         setOtherEnd(editEntry.end_time ? dayjs(`2000-01-01T${editEntry.end_time}`) : null)
@@ -226,15 +252,38 @@ export const LogSession = () => {
   const isDirectFlat = selectedProgram?.entry_mode === 'direct_flat'
   const isReimbursement = selectedProgram?.entry_mode === 'reimbursement'
 
-  const { result: eventsResult } = useList<EventRow>({
+  // Everything but Confirm hours: pick from this program's sessions.
+  const isListMode = isSessionMode && !isConfirmMode
+  const window = claimWindow(bands, cutoverDate, today)
+  const listReady = !periodsQuery.isLoading && !settingsLoading
+  const list = useClaimableSessions(coachId, isListMode && listReady ? programId : null, window)
+  // No pay period to list sessions from: only the dated forms are left.
+  const listChoice = window ? choice : EARLIER
+  const askDate = isListMode && listReady && (listChoice === OTHER || listChoice === EARLIER)
+  // Older dates keep their own forms: the date picks which.
+  const datedBand = isListMode ? (askDate && dateEntered ? band : null) : band
+  const ownSession = isListMode ? list.sessions?.yours.find((s) => s.id === listChoice) : undefined
+  const unlistedSession = isListMode ? list.sessions?.unlisted.find((s) => s.id === listChoice) : undefined
+  const sameDay =
+    datedBand === 'A' && isListMode && list.sessions
+      ? sessionsOn(list.sessions, entryDate.format('YYYY-MM-DD'))
+      : { yours: [], unlisted: [] }
+  const hasSameDay = sameDay.yours.length + sameDay.unlisted.length > 0
+  const showOtherForm = isListMode
+    ? listChoice === OTHER && datedBand === 'A' && !!list.sessions && (!hasSameDay || notOnCalendar)
+    : locationId === OTHER
+
+  // Confirm hours, and late requests (Band B), browse one date's sessions.
+  const { result: eventsResult, query: eventsQuery } = useList<EventRow>({
     resource: 'events',
+    meta: { select: '*, locations(id, name, half_day_hours, full_day_hours)' },
     filters: [
       { field: 'event_date', operator: 'eq', value: entryDate.format('YYYY-MM-DD') },
       { field: 'program_id', operator: 'eq', value: programId },
       { field: 'is_cancelled', operator: 'eq', value: false },
     ],
     pagination: { pageSize: 200 },
-    queryOptions: { enabled: isSessionMode && !!programId },
+    queryOptions: { enabled: isSessionMode && !!programId && (isConfirmMode || datedBand === 'B') },
   })
   const events = eventsResult?.data ?? []
 
@@ -249,7 +298,7 @@ export const LogSession = () => {
       { field: 'coach_id', operator: 'eq', value: coachId },
       { field: 'events.event_date', operator: 'eq', value: entryDate.format('YYYY-MM-DD') },
     ],
-    queryOptions: { enabled: isSessionMode && band === 'A' && !!programId && !!coachId },
+    queryOptions: { enabled: isConfirmMode && isSessionMode && band === 'A' && !!programId && !!coachId },
   })
   const myAssignedEventIds = useMemo(
     () => new Set((myAssignmentsResult?.data ?? []).map((a) => a.event_id)),
@@ -265,7 +314,7 @@ export const LogSession = () => {
       // `IS TRUE`, which errors on a uuid column (the query then fails silently).
       { field: 'event_id', operator: 'nnull', value: null },
     ],
-    queryOptions: { enabled: isSessionMode && band === 'A' && !!coachId },
+    queryOptions: { enabled: isConfirmMode && isSessionMode && band === 'A' && !!coachId },
   })
   const paidEventIds = useMemo(
     () => new Set((paidEventsResult?.data ?? []).map((e) => e.event_id).filter((id): id is string => !!id)),
@@ -284,7 +333,8 @@ export const LogSession = () => {
   const locationOptions = useMemo(() => {
     const distinctIds = Array.from(new Set(pickerEvents.map((e) => e.location_id)))
     return distinctIds
-      .map((id) => locationsById.get(id))
+      // The event's own copy covers a location that's since been deactivated.
+      .map((id) => locationsById.get(id) ?? pickerEvents.find((e) => e.location_id === id)?.locations)
       .filter((l): l is LocationRow => !!l)
       .map((l) => ({ label: l.name, value: l.id }))
   }, [pickerEvents, locationsById])
@@ -300,11 +350,23 @@ export const LogSession = () => {
     [pickerEvents, locationId],
   )
 
-  const pickedEvent = pickerEvents.find((e) => e.id === eventId)
+  const locationPlaceholder =
+    locationOptions.length > 0
+      ? 'Select a location'
+      : eventsQuery.isLoading
+        ? 'Loading sessions…'
+        : eventsQuery.isError
+          ? "Couldn't load the sessions"
+          : events.length > 0
+            ? 'None of the sessions this day are yours to log'
+            : 'Nothing on the calendar for this date and program'
+
+  const pickedEvent: EventRow | SessionOption | undefined =
+    ownSession ?? pickerEvents.find((e) => e.id === eventId)
   // AP back-to-back: early minutes stop at the coach's previous session there.
   const pickedPrevious = useCoachPreviousEnd(coachId, pickedEvent)
   const selectedEvent = pickedEvent ? { ...pickedEvent, coach_previous_end: pickedPrevious.previousEnd } : undefined
-  const selectedLocation = locationId ? locationsById.get(locationId) : undefined
+  const selectedLocation = pickedEvent?.locations ?? (locationId ? locationsById.get(locationId) : undefined)
   const resolvedHours =
     selectedProgram && selectedEvent && pickedPrevious.ready
       ? resolveEventHours(selectedProgram, selectedEvent, selectedLocation)
@@ -322,7 +384,63 @@ export const LogSession = () => {
   )
   const directFlatHours = directFlatMinutes != null ? directFlatMinutes / 60 : null
 
+  const pickSession = (session: SessionOption) => {
+    const own = !!list.sessions?.yours.some((s) => s.id === session.id)
+    setChoice(session.id)
+    setEntryDate(dayjs(session.event_date))
+    setLocationId(own ? session.location_id : null)
+    setEventId(own ? session.id : null)
+    setDateEntered(false)
+    setNotOnCalendar(false)
+  }
+
+  const pickFromList = (value: string) => {
+    const session = [...(list.sessions?.yours ?? []), ...(list.sessions?.unlisted ?? [])].find((s) => s.id === value)
+    if (session) {
+      pickSession(session)
+      return
+    }
+    setChoice(value) // OTHER or EARLIER: ask for the date
+    setLocationId(null)
+    setEventId(null)
+    setDateEntered(false)
+    setNotOnCalendar(false)
+  }
+
+  const enterDate = (value: Dayjs) => {
+    setEntryDate(value)
+    setDateEntered(true)
+    setNotOnCalendar(false)
+    // Other is only for dates that can still be logged directly.
+    setLocationId(classifyDate(bands, value.format('YYYY-MM-DD')) === 'A' ? OTHER : null)
+    setEventId(null)
+    setBandBReason('')
+  }
+
+  const pickProgram = (value: string) => {
+    const isSession = programs.find((p) => p.id === value)?.entry_mode === 'session'
+    // A date that came from the session list doesn't carry over.
+    if (isListMode && !isEditMode) setEntryDate(dayjs())
+    setProgramId(value)
+    setEventId(null)
+    setBandBReason('')
+    if (isEditMode && isSession) {
+      // Still a typed-in entry on the same date, now under another program.
+      setChoice(OTHER)
+      enterDate(entryDate)
+    } else {
+      setChoice(null)
+      setLocationId(null)
+      setDateEntered(false)
+      setNotOnCalendar(false)
+    }
+  }
+
   const resetForm = () => {
+    setEntryDate(dayjs())
+    setChoice(null)
+    setDateEntered(false)
+    setNotOnCalendar(false)
     setProgramId(null)
     setLocationId(null)
     setEventId(null)
@@ -342,6 +460,7 @@ export const LogSession = () => {
     if (isReimbursement) return !!notes.trim() && reimbursementAmount != null && reimbursementAmount > 0
     if (isDirectFlat) return !!notes.trim() && directFlatMinutes != null
     if (isDirectTime) return !!directStart && !!directEnd && directHours != null
+    if (isListMode && !ownSession && !showOtherForm) return false
     if (isSessionMode && band === 'A') {
       if (locationId === OTHER) return !!otherSessionName.trim() && !!otherStart && !!otherEnd && otherHours != null
       return !!locationId && !!eventId && resolvedHours != null
@@ -353,6 +472,29 @@ export const LogSession = () => {
     if (!coachId || !programId || !selectedProgram) return
     setSubmitting(true)
     try {
+      // The schedule may have changed since the list was loaded. Only a
+      // session this coach is still listed on can be logged directly.
+      if (ownSession) {
+        let fresh: ClaimableSessions
+        try {
+          fresh = await list.reload()
+        } catch (e) {
+          message.error(`Couldn't save: ${(e as Error).message}`)
+          return
+        }
+        if (!fresh.yours.some((s) => s.id === ownSession.id)) {
+          message.warning(
+            fresh.unlisted.some((s) => s.id === ownSession.id)
+              ? "You're no longer listed on this session. Pick it again to send it for review."
+              : 'This session was just canceled, logged or claimed. Pick again.',
+          )
+          setChoice(null)
+          setEventId(null)
+          setLocationId(null)
+          return
+        }
+      }
+
       let payload: Record<string, unknown>
       if (isReimbursement) {
         payload = {
@@ -439,6 +581,7 @@ export const LogSession = () => {
         return
       }
       message.success(isEditMode ? 'Entry updated' : 'Session logged')
+      invalidate({ resource: 'timesheet_entries', invalidates: ['all'] })
       if (isEditMode || isConfirmMode) {
         navigate('/my-sessions')
       } else {
@@ -732,7 +875,44 @@ export const LogSession = () => {
     )
   }
 
-  const showSharedNotesAndSubmit = !isSessionMode || band === 'A'
+  const showSharedNotesAndSubmit = isListMode
+    ? !!ownSession || showOtherForm
+    : !isSessionMode || band === 'A'
+  // Dates before the list starts, if cutover allows any.
+  const hasEarlierDates = !!window && (!cutoverDate || cutoverDate < window.start)
+
+  const hoursField = (
+    <Form.Item label="Hours">
+      <Input readOnly value={resolvedHours != null ? `${resolvedHours.toFixed(2)} hrs` : 'Unable to calculate'} />
+      {resolvedHours == null && (
+        <Alert
+          style={{ marginTop: 8 }}
+          type="warning"
+          showIcon
+          message="This location is missing hour data -- contact an admin before submitting."
+        />
+      )}
+      {selectedWindow && selectedWindow.earlyMinutes > 0 && selectedWindow.start && selectedWindow.end && (
+        <Typography.Text type="secondary" style={{ display: 'block', marginTop: 4 }}>
+          Paid {dayjs(`2000-01-01T${selectedWindow.start}`).format('h:mm A')} –{' '}
+          {dayjs(`2000-01-01T${selectedWindow.end}`).format('h:mm A')} (includes {selectedWindow.earlyMinutes} min before
+          the start)
+        </Typography.Text>
+      )}
+    </Form.Item>
+  )
+
+  const programField = (
+    <Form.Item label="Program" required>
+      <Select
+        aria-label="Program"
+        placeholder="Select a program"
+        value={programId ?? undefined}
+        options={programs.map((p) => ({ label: p.name, value: p.id }))}
+        onChange={pickProgram}
+      />
+    </Form.Item>
+  )
 
   return (
     <div style={{ maxWidth: 560 }}>
@@ -742,45 +922,115 @@ export const LogSession = () => {
 
       <Card>
         <Form layout="vertical">
-          <Form.Item label={isSessionMode && band === 'C' ? 'Approximate date' : 'Date'} required>
-            <DatePicker
-              style={{ width: '100%' }}
-              value={entryDate}
-              disabledDate={(d) => d.isAfter(dayjs(), 'day') || isBeforeCutover(d.format('YYYY-MM-DD'), cutoverDate)}
-              onChange={(value) => {
-                setEntryDate(value ?? dayjs())
-                setProgramId(null)
-                setLocationId(null)
-                setEventId(null)
-                setBandBReason('')
-              }}
-              allowClear={false}
+          {!isConfirmMode && programField}
+
+          {(isConfirmMode || (!!programId && !isSessionMode)) && (
+            <Form.Item label={isSessionMode && band === 'C' ? 'Approximate date' : 'Date'} required>
+              <DatePicker
+                aria-label="Date"
+                style={{ width: '100%' }}
+                value={entryDate}
+                disabledDate={(d) => d.isAfter(dayjs(), 'day') || isBeforeCutover(d.format('YYYY-MM-DD'), cutoverDate)}
+                onChange={(value) => {
+                  setEntryDate(value ?? dayjs())
+                  if (!isConfirmMode) return
+                  setProgramId(null)
+                  setLocationId(null)
+                  setEventId(null)
+                  setBandBReason('')
+                }}
+                allowClear={false}
+              />
+            </Form.Item>
+          )}
+
+          {isConfirmMode && programField}
+
+          {isSessionMode && (periodsQuery.isLoading || (isListMode && !listReady)) && (
+            <Card loading style={{ marginBottom: 16 }} />
+          )}
+
+          {isListMode && listReady && window && (
+            <SessionPicker
+              sessions={list.sessions}
+              isLoading={list.isLoading}
+              error={list.error}
+              onRetry={() => list.reload().catch(() => undefined)}
+              programName={selectedProgram?.name ?? ''}
+              window={window}
+              value={listChoice === EARLIER ? null : listChoice}
+              onChange={pickFromList}
+              yoursOnly={isEditMode}
             />
-          </Form.Item>
+          )}
 
-          <Form.Item label="Program" required>
-            <Select
-              placeholder="Select a program"
-              value={programId ?? undefined}
-              options={programs.map((p) => ({ label: p.name, value: p.id }))}
-              onChange={(value) => {
-                setProgramId(value)
-                setLocationId(null)
-                setEventId(null)
-                setBandBReason('')
-              }}
+          {isListMode && listReady && window && hasEarlierDates && !isEditMode && !askDate && (
+            <Typography.Paragraph>
+              <Button type="link" style={{ padding: 0, height: 'auto', whiteSpace: 'normal' }} onClick={() => pickFromList(EARLIER)}>
+                Coached it before {dayjs(window.start).format('MMM D')}? Enter the date
+              </Button>
+            </Typography.Paragraph>
+          )}
+
+          {askDate && (
+            <Form.Item label={datedBand === 'C' ? 'Approximate date' : 'Date'} required>
+              <DatePicker
+                aria-label="Date"
+                style={{ width: '100%' }}
+                placeholder="When was it?"
+                value={dateEntered ? entryDate : null}
+                disabledDate={(d) => {
+                  const date = d.format('YYYY-MM-DD')
+                  return (
+                    date > today ||
+                    isBeforeCutover(date, cutoverDate) ||
+                    (listChoice === EARLIER && !!window && date >= window.start)
+                  )
+                }}
+                onChange={(value) => value && enterDate(value)}
+                allowClear={false}
+              />
+            </Form.Item>
+          )}
+
+          {hasSameDay && !notOnCalendar && (
+            <IsItOneOfThese
+              date={entryDate.format('YYYY-MM-DD')}
+              yours={sameDay.yours}
+              unlisted={sameDay.unlisted}
+              isEdit={isEditMode}
+              onPick={pickSession}
+              onNone={() => setNotOnCalendar(true)}
             />
-          </Form.Item>
+          )}
 
-          {isSessionMode && periodsQuery.isLoading && <Card loading style={{ marginBottom: 16 }} />}
+          {ownSession && (
+            <>
+              <Typography.Paragraph type="secondary">
+                {dateLabel(ownSession.event_date)}, {timeLabel(ownSession.start_time, ownSession.end_time)} at{' '}
+                {ownSession.locations?.name ?? 'a location not set yet'}: {ownSession.session_name || 'Untitled session'}
+              </Typography.Paragraph>
+              {hoursField}
+            </>
+          )}
 
-          {isSessionMode && !periodsQuery.isLoading && band === 'A' && (
+          {unlistedSession && coachId && !isEditMode && (
+            <UnlistedSessionClaim
+              key={unlistedSession.id}
+              coachId={coachId}
+              session={unlistedSession}
+              programName={selectedProgram?.name ?? ''}
+              reload={list.reload}
+              onSent={resetForm}
+              onGone={() => setChoice(null)}
+            />
+          )}
+
+          {isConfirmMode && isSessionMode && !periodsQuery.isLoading && band === 'A' && (
             <>
               <Form.Item label="Location" required>
                 <Select
-                  placeholder={
-                    locationOptions.length > 0 ? 'Select a location' : 'No scheduled sessions for this date/program'
-                  }
+                  placeholder={locationPlaceholder}
                   value={locationId ?? undefined}
                   options={[...locationOptions, { label: 'Other (not on the calendar)', value: OTHER }]}
                   onChange={(value) => {
@@ -801,64 +1051,42 @@ export const LogSession = () => {
                 </Form.Item>
               )}
 
-              {locationId && locationId !== OTHER && eventId && (
-                <Form.Item label="Hours">
-                  <Input
-                    readOnly
-                    value={resolvedHours != null ? `${resolvedHours.toFixed(2)} hrs` : 'Unable to calculate'}
-                  />
-                  {resolvedHours == null && (
-                    <Alert
-                      style={{ marginTop: 8 }}
-                      type="warning"
-                      showIcon
-                      message="This location is missing hour data -- contact an admin before submitting."
-                    />
-                  )}
-                  {selectedWindow && selectedWindow.earlyMinutes > 0 && selectedWindow.start && selectedWindow.end && (
-                    <Typography.Text type="secondary" style={{ display: 'block', marginTop: 4 }}>
-                      Paid {dayjs(`2000-01-01T${selectedWindow.start}`).format('h:mm A')} –{' '}
-                      {dayjs(`2000-01-01T${selectedWindow.end}`).format('h:mm A')} (includes {selectedWindow.earlyMinutes} min
-                      before the start)
-                    </Typography.Text>
-                  )}
-                </Form.Item>
-              )}
+              {locationId && locationId !== OTHER && eventId && hoursField}
+            </>
+          )}
 
-              {locationId === OTHER && (
-                <>
-                  <Form.Item label="Session name" required>
-                    <Input
-                      placeholder="What was this session?"
-                      value={otherSessionName}
-                      onChange={(e) => setOtherSessionName(e.target.value)}
-                    />
-                  </Form.Item>
-                  <Form.Item label="Start time" required>
-                    <SessionTimePicker
-                      style={{ width: '100%' }}
-                      value={otherStart}
-                      onChange={setOtherStart}
-                    />
-                  </Form.Item>
-                  <Form.Item label="End time" required>
-                    <SessionTimePicker
-                      style={{ width: '100%' }}
-                      value={otherEnd}
-                      onChange={setOtherEnd}
-                    />
-                  </Form.Item>
-                  {otherStart && otherEnd && (
-                    <Form.Item label="Hours">
-                      <Input readOnly value={otherHours != null ? `${otherHours.toFixed(2)} hrs` : 'Invalid range'} />
-                    </Form.Item>
-                  )}
-                </>
+          {isSessionMode && band === 'A' && showOtherForm && (
+            <>
+              <Form.Item label="Session name" required>
+                <Input
+                  placeholder="What was this session?"
+                  value={otherSessionName}
+                  onChange={(e) => setOtherSessionName(e.target.value)}
+                />
+              </Form.Item>
+              <Form.Item label="Start time" required>
+                <SessionTimePicker
+                  style={{ width: '100%' }}
+                  value={otherStart}
+                  onChange={setOtherStart}
+                />
+              </Form.Item>
+              <Form.Item label="End time" required>
+                <SessionTimePicker
+                  style={{ width: '100%' }}
+                  value={otherEnd}
+                  onChange={setOtherEnd}
+                />
+              </Form.Item>
+              {otherStart && otherEnd && (
+                <Form.Item label="Hours">
+                  <Input readOnly value={otherHours != null ? `${otherHours.toFixed(2)} hrs` : 'Invalid range'} />
+                </Form.Item>
               )}
             </>
           )}
 
-          {isSessionMode && !periodsQuery.isLoading && band === 'B' && (
+          {isSessionMode && !periodsQuery.isLoading && datedBand === 'B' && (
             <>
               <Alert
                 style={{ marginBottom: 16 }}
@@ -868,9 +1096,7 @@ export const LogSession = () => {
               />
               <Form.Item label="Location" required>
                 <Select
-                  placeholder={
-                    locationOptions.length > 0 ? 'Select a location' : 'No scheduled sessions for this date/program'
-                  }
+                  placeholder={locationPlaceholder}
                   value={locationId ?? undefined}
                   options={locationOptions}
                   onChange={(value) => {
@@ -893,6 +1119,7 @@ export const LogSession = () => {
                 <Input.TextArea
                   rows={3}
                   placeholder="Why are you logging this late?"
+                  aria-label="Reason"
                   value={bandBReason}
                   onChange={(e) => setBandBReason(e.target.value)}
                 />
@@ -910,7 +1137,7 @@ export const LogSession = () => {
             </>
           )}
 
-          {isSessionMode && !periodsQuery.isLoading && band === 'C' && coachId && (
+          {isSessionMode && !periodsQuery.isLoading && datedBand === 'C' && coachId && (
             <BandCUnstructuredClaimForm
               coachId={coachId}
               programId={programId!}

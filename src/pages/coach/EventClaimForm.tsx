@@ -1,55 +1,30 @@
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import { useList } from '@refinedev/core'
-import { Alert, App, Button, DatePicker, Form, Input, Select, Space } from 'antd'
-import dayjs, { type Dayjs } from 'dayjs'
+import { Alert, Button, Form, Select } from 'antd'
+import { Link } from 'react-router'
 
-import { supabaseClient } from '../../utility/supabaseClient'
+import { useClaimableSessions } from '../../utility/useClaimableSessions'
+import type { DateRange } from '../../utils/payPeriods'
+import { SessionPicker } from './SessionPicker'
+import { OTHER } from './sessionChoice'
+import { UnlistedSessionClaim } from './UnlistedSessionClaim'
 
 type ProgramRow = { id: string; name: string }
-type LocationRow = { id: string; name: string }
-type EventRow = {
-  id: string
-  location_id: string
-  event_date: string
-  start_time: string | null
-  end_time: string | null
-  session_name: string | null
-}
 
-type EventClaimFormProps = {
-  coachId: string
-  claimType: 'late_event' | 'unassigned_claim'
-  minDate: string
-  maxDate: string
-  initialDate?: string
-  description: string
-  submitLabel: string
-  onSubmitted?: () => void
-}
-
-// Shared by Band B's "late request" flow (log-session.tsx) and the "Don't
-// see something you coached?" page (unassigned-claim.tsx) -- both are the
-// same shape: an event picker unfiltered by the coach's own assignments,
-// constrained to a date window, that always submits into payment_claims for
-// review rather than straight into timesheet_entries.
+// "Don't see something you coached?" -- the same session list as Log a
+// Session. A session the coach isn't listed on becomes an unassigned_claim;
+// one they are listed on goes to Confirm hours instead.
 export const EventClaimForm = ({
   coachId,
-  claimType,
-  minDate,
-  maxDate,
-  initialDate,
-  description,
-  submitLabel,
+  window,
   onSubmitted,
-}: EventClaimFormProps) => {
-  const { message } = App.useApp()
-  const clampedInitial = initialDate && initialDate >= minDate && initialDate <= maxDate ? initialDate : maxDate
-  const [date, setDate] = useState<Dayjs>(dayjs(clampedInitial))
+}: {
+  coachId: string
+  window: DateRange
+  onSubmitted: () => void
+}) => {
   const [programId, setProgramId] = useState<string | null>(null)
-  const [locationId, setLocationId] = useState<string | null>(null)
-  const [eventId, setEventId] = useState<string | null>(null)
-  const [reason, setReason] = useState('')
-  const [submitting, setSubmitting] = useState(false)
+  const [choice, setChoice] = useState<string | null>(null)
 
   const { result: programsResult } = useList<ProgramRow>({
     resource: 'programs',
@@ -60,151 +35,86 @@ export const EventClaimForm = ({
     sorters: [{ field: 'name', order: 'asc' }],
     pagination: { pageSize: 100 },
   })
-  const { result: locationsResult } = useList<LocationRow>({
-    resource: 'locations',
-    filters: [{ field: 'is_active', operator: 'eq', value: true }],
-    pagination: { pageSize: 200 },
-  })
   const programs = programsResult?.data ?? []
-  const locations = locationsResult?.data ?? []
-  const locationsById = useMemo(() => new Map(locations.map((l) => [l.id, l])), [locations])
+  const programName = programs.find((p) => p.id === programId)?.name ?? ''
 
-  const { result: eventsResult } = useList<EventRow>({
-    resource: 'events',
-    filters: [
-      { field: 'event_date', operator: 'eq', value: date.format('YYYY-MM-DD') },
-      { field: 'program_id', operator: 'eq', value: programId },
-      { field: 'is_cancelled', operator: 'eq', value: false },
-    ],
-    pagination: { pageSize: 200 },
-    queryOptions: { enabled: !!programId },
-  })
-  const events = eventsResult?.data ?? []
-
-  const locationOptions = useMemo(() => {
-    const distinctIds = Array.from(new Set(events.map((e) => e.location_id)))
-    return distinctIds
-      .map((id) => locationsById.get(id))
-      .filter((l): l is LocationRow => !!l)
-      .map((l) => ({ label: l.name, value: l.id }))
-  }, [events, locationsById])
-
-  const eventOptions = useMemo(
-    () =>
-      events
-        .filter((e) => e.location_id === locationId)
-        .map((e) => ({
-          label: `${e.session_name || 'Untitled session'}${e.start_time ? ` (${dayjs(`2000-01-01T${e.start_time}`).format('h:mm A')}${e.end_time ? ` – ${dayjs(`2000-01-01T${e.end_time}`).format('h:mm A')}` : ''})` : ''}`,
-          value: e.id,
-        })),
-    [events, locationId],
-  )
-
-  const canSubmit = !!programId && !!locationId && !!eventId && !!reason.trim()
-
-  const handleSubmit = async () => {
-    if (!canSubmit) return
-    setSubmitting(true)
-    try {
-      const { error } = await supabaseClient.from('payment_claims').insert({
-        coach_id: coachId,
-        claim_type: claimType,
-        event_id: eventId,
-        program_id: programId,
-        location_id: locationId,
-        reason: reason.trim(),
-        status: 'pending',
-      })
-      if (error) {
-        message.error(
-          error.code === '23505'
-            ? "You already have a pending claim for this event."
-            : `Couldn't submit: ${error.message}`,
-        )
-        return
-      }
-      message.success('Sent to an admin for review.')
-      setProgramId(null)
-      setLocationId(null)
-      setEventId(null)
-      setReason('')
-      onSubmitted?.()
-    } finally {
-      setSubmitting(false)
-    }
-  }
+  const { sessions, isLoading, error, reload } = useClaimableSessions(coachId, programId, window)
+  const mine = sessions?.yours.find((s) => s.id === choice)
+  const unlisted = sessions?.unlisted.find((s) => s.id === choice)
 
   return (
     <Form layout="vertical">
-      <Alert style={{ marginBottom: 16 }} type="info" showIcon message={description} />
-
-      <Form.Item label="Date" required>
-        <DatePicker
-          style={{ width: '100%' }}
-          value={date}
-          disabledDate={(d) => d.format('YYYY-MM-DD') < minDate || d.format('YYYY-MM-DD') > maxDate}
-          onChange={(value) => {
-            setDate(value ?? dayjs(clampedInitial))
-            setProgramId(null)
-            setLocationId(null)
-            setEventId(null)
-          }}
-          allowClear={false}
-        />
-      </Form.Item>
+      <Alert
+        style={{ marginBottom: 16 }}
+        type="info"
+        showIcon
+        message="Coached a session you weren't listed on? Pick it here. Next Step reviews it before it's paid."
+      />
 
       <Form.Item label="Program" required>
         <Select
+          aria-label="Program"
           placeholder="Select a program"
           value={programId ?? undefined}
           options={programs.map((p) => ({ label: p.name, value: p.id }))}
           onChange={(value) => {
             setProgramId(value)
-            setLocationId(null)
-            setEventId(null)
+            setChoice(null)
           }}
         />
       </Form.Item>
 
       {programId && (
-        <Form.Item label="Location" required>
-          <Select
-            placeholder={locationOptions.length > 0 ? 'Select a location' : 'No scheduled sessions for this date/program'}
-            value={locationId ?? undefined}
-            options={locationOptions}
-            onChange={(value) => {
-              setLocationId(value)
-              setEventId(null)
-            }}
-          />
-        </Form.Item>
-      )}
-
-      {locationId && (
-        <Form.Item label="Session / Team" required>
-          <Select
-            placeholder="Select a session"
-            value={eventId ?? undefined}
-            options={eventOptions}
-            onChange={(value) => setEventId(value)}
-          />
-        </Form.Item>
-      )}
-
-      <Form.Item label="Reason" required>
-        <Input.TextArea
-          rows={3}
-          placeholder="Why are you submitting this now, rather than through the normal picker?"
-          value={reason}
-          onChange={(e) => setReason(e.target.value)}
+        <SessionPicker
+          sessions={sessions}
+          isLoading={isLoading}
+          error={error}
+          onRetry={() => reload().catch(() => undefined)}
+          programName={programName}
+          window={window}
+          value={choice}
+          onChange={setChoice}
         />
-      </Form.Item>
+      )}
 
-      <Space>
-        <Button type="primary" disabled={!canSubmit} loading={submitting} onClick={handleSubmit}>
-          {submitLabel}
-        </Button>
-      </Space>
+      {mine && (
+        <Alert
+          type="success"
+          showIcon
+          message="You're listed on this session, so you can log it now."
+          action={
+            <Link to={`/log-session/confirm/${mine.id}`}>
+              <Button type="primary">Confirm hours</Button>
+            </Link>
+          }
+        />
+      )}
+
+      {unlisted && (
+        <UnlistedSessionClaim
+          key={unlisted.id}
+          coachId={coachId}
+          session={unlisted}
+          programName={programName}
+          reload={reload}
+          onSent={onSubmitted}
+          onGone={() => setChoice(null)}
+        />
+      )}
+
+      {choice === OTHER && (
+        <Alert
+          type="info"
+          showIcon
+          message="Not on the calendar? Use Log a Session."
+          description={`Pick ${programName}, then "Other (not on the calendar)".`}
+          action={
+            <Link to="/log-session">
+              <Button type="primary">Log a Session</Button>
+            </Link>
+          }
+        />
+      )}
     </Form>
   )
 }

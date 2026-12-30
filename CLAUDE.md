@@ -1074,6 +1074,26 @@ new coach-facing surface" — the new page just needed to live under `AdminRoute
 
 ---
 
+## Coach session list (2026-12-30, no migration)
+
+Log a Session and "Don't see something you coached?" pick from one list instead of typing details in.
+Supersedes the Band A picker and the date-first form described under "Pay-period logging windows".
+- **Program first**, then that program's sessions, newest first: "Your sessions" (logged as before),
+  "Sessions you're not listed on" (read-only details + reason → `unassigned_claim`, never
+  `timesheet_entries`), "Other (not on the calendar)" last. Other asks for the date and, if that
+  program has open sessions that day, "Is it one of these?" before the typed form.
+- **Rules** in `src/utility/claimableSessions.ts` (tested): Band A from cutover through today
+  (Eastern); leaves out canceled sessions and any this coach has an entry or a pending/approved claim
+  for. **A denied claim brings the session back** (Justin). A failed load must never read as "none".
+- `useClaimableSessions` loads directly, not through Refine (which caches lists for minutes), and is
+  re-checked on submit, so a coach just taken off a session can't log it directly. That's enforced in
+  the app only: RLS doesn't check assignment on a coach's entry insert (Justin, 2026-12-30: left out).
+- "Coached it before <date>?" leads to the unchanged Band B/C forms. Confirm hours and corrections keep
+  their own screens. Editing an "Other" entry can switch to an own session, never to a claim.
+- **Several coaches may claim one session.** Reconciliation → Payment claims shows "Listed: … / Also
+  claimed by: …" (`claimContext.ts`), since two approved claims on a session with nobody listed
+  don't trip the double-pay flag.
+
 ## Default rates (2026-12-27, `0045_default_rate_basis.sql`, `0046_rename_coaching_default_rate.sql`)
 
 Replaces the old "fall back to the Coaching rate" rule; older notes below that mention it are history.

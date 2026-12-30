@@ -1,17 +1,15 @@
 import { useGetIdentity, useList } from '@refinedev/core'
 import { Card, Typography } from 'antd'
 import { useNavigate } from 'react-router'
-import dayjs from 'dayjs'
 
 import { coachIdOf, type Identity } from '../../providers/authProvider'
 import { computeBands, type PayPeriod } from '../../utils/payPeriods'
 import { useAppSettings } from '../../utility/appSettings'
+import { claimWindow, easternToday } from '../../utility/claimableSessions'
 import { EventClaimForm } from './EventClaimForm'
 
-// The only way to claim an event you weren't assigned to -- Band A's normal
-// picker (log-session.tsx) is now restricted to this coach's own
-// event_assignments, so without this page there'd be no way to flag a
-// session you actually coached but weren't listed on (or nobody was).
+// Claim a session you coached but weren't listed on (or nobody was). Log a
+// Session offers the same list; this page is the direct way in.
 export const UnassignedClaim = () => {
   const navigate = useNavigate()
   const { data: identity } = useGetIdentity<Identity>()
@@ -22,11 +20,9 @@ export const UnassignedClaim = () => {
     sorters: [{ field: 'start_date', order: 'asc' }],
     pagination: { pageSize: 500 },
   })
-  const bands = computeBands(periodsResult?.data ?? [], dayjs().format('YYYY-MM-DD'))
   const { cutoverDate, isLoading: settingsLoading } = useAppSettings()
-  // Nothing before cutover is claimable -- it was paid in the old system.
-  const minDate =
-    bands.bandA && cutoverDate && cutoverDate > bands.bandA.start ? cutoverDate : bands.bandA?.start
+  const today = easternToday()
+  const window = claimWindow(computeBands(periodsResult?.data ?? [], today), cutoverDate, today)
 
   if (periodsQuery.isLoading || settingsLoading) {
     return (
@@ -37,7 +33,7 @@ export const UnassignedClaim = () => {
     )
   }
 
-  if (!bands.hasCurrentPeriod || !bands.bandA || !minDate || !coachId) {
+  if (!window || !coachId) {
     return (
       <div style={{ maxWidth: 560 }}>
         <Typography.Title level={3}>Don't See Something You Coached?</Typography.Title>
@@ -54,15 +50,7 @@ export const UnassignedClaim = () => {
     <div style={{ maxWidth: 560 }}>
       <Typography.Title level={3}>Don't See Something You Coached?</Typography.Title>
       <Card>
-        <EventClaimForm
-          coachId={coachId}
-          claimType="unassigned_claim"
-          minDate={minDate}
-          maxDate={bands.bandA.end}
-          description="Flag a session you actually coached but weren't listed on (or nobody was listed on at all). An admin will review this before it becomes payable."
-          submitLabel="Send for review"
-          onSubmitted={() => navigate('/my-sessions')}
-        />
+        <EventClaimForm coachId={coachId} window={window} onSubmitted={() => navigate('/my-sessions')} />
       </Card>
     </div>
   )

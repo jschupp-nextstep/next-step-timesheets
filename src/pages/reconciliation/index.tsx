@@ -7,6 +7,7 @@ import type { Identity } from '../../providers/authProvider'
 import { paidWindow, resolveEventHours } from '../../utils/hours'
 import { loadCoachPreviousEnd } from '../../utility/coachPreviousSession'
 import { useScheduleAction } from '../../utility/scheduleActions'
+import { claimContext, type SessionClaim } from '../../utility/claimContext'
 import { ScheduleChangesCard } from './ScheduleChangesCard'
 import { DoublePayCard } from './DoublePayCard'
 
@@ -80,6 +81,7 @@ type PaymentClaimAdminRow = {
     start_time: string | null
     end_time: string | null
     paid_early_minutes: number | null
+    event_assignments: { coach_id: string; coaches: { name: string } | null }[]
   } | null
   programs: { name: string; paid_early_minutes: number | null } | null
   locations: { name: string; half_day_hours: number | null; full_day_hours: number | null } | null
@@ -200,13 +202,29 @@ export const Reconciliation = () => {
     resource: 'payment_claims',
     meta: {
       select:
-        '*, events(event_date, session_name, start_time, end_time, paid_early_minutes), programs(name, paid_early_minutes), locations(name, half_day_hours, full_day_hours)',
+        '*, events(event_date, session_name, start_time, end_time, paid_early_minutes, event_assignments(coach_id, coaches!event_assignments_coach_id_fkey(name))), programs(name, paid_early_minutes), locations(name, half_day_hours, full_day_hours)',
     },
     filters: [{ field: 'status', operator: 'eq', value: 'pending' }],
     sorters: [{ field: 'requested_at', order: 'asc' }],
     pagination: { pageSize: 200 },
   })
   const claims = claimsResult?.data ?? []
+  // Other coaches' claims on the same sessions, so two claims on one session
+  // don't get approved without noticing (nobody listed = no double-pay flag).
+  const claimedEventIds = useMemo(
+    () => [...new Set((claimsResult?.data ?? []).map((c) => c.event_id).filter((id): id is string => !!id))].sort(),
+    [claimsResult?.data],
+  )
+  const { result: sameSessionClaimsResult, query: sameSessionClaimsQuery } = useList<SessionClaim>({
+    resource: 'payment_claims',
+    meta: { select: 'id, coach_id, event_id, claim_type, status, coaches(name)' },
+    filters: [
+      { field: 'event_id', operator: 'in', value: claimedEventIds },
+      { field: 'status', operator: 'in', value: ['pending', 'approved'] },
+    ],
+    pagination: { pageSize: 1000 },
+    queryOptions: { enabled: claimedEventIds.length > 0 },
+  })
   const visibleClaims = useMemo(
     () => (claimTypeFilter === 'all' ? claims : claims.filter((c) => c.claim_type === claimTypeFilter)),
     [claims, claimTypeFilter],
@@ -426,6 +444,7 @@ export const Reconciliation = () => {
       }
       message.success(decision === 'approved' ? 'Claim approved' : 'Claim denied')
       claimsQuery.refetch()
+      sameSessionClaimsQuery.refetch()
     } finally {
       setDecidingClaimId(null)
     }
@@ -463,6 +482,7 @@ export const Reconciliation = () => {
       setUnstructuredModalClaim(null)
       setUnstructuredHoursInput(null)
       claimsQuery.refetch()
+      sameSessionClaimsQuery.refetch()
     } finally {
       setApprovingUnstructured(false)
     }
@@ -657,6 +677,21 @@ export const Reconciliation = () => {
             <Table.Column title="Program" render={(_, row: PaymentClaimAdminRow) => row.programs?.name ?? '—'} />
             <Table.Column title="Location" render={(_, row: PaymentClaimAdminRow) => row.locations?.name ?? '—'} />
             <Table.Column title="Reason" render={(_, row: PaymentClaimAdminRow) => row.reason || '—'} />
+            <Table.Column
+              title="On this session"
+              render={(_, row: PaymentClaimAdminRow) => {
+                if (!row.events) return '—'
+                if (sameSessionClaimsQuery.isError) return "Couldn't check for other claims"
+                if (sameSessionClaimsQuery.isLoading) return '…'
+                const { listed, alsoClaimed } = claimContext(row, row.events.event_assignments, sameSessionClaimsResult?.data ?? [])
+                return (
+                  <>
+                    <div>{listed}</div>
+                    {alsoClaimed && <Typography.Text type="danger">{alsoClaimed}</Typography.Text>}
+                  </>
+                )
+              }}
+            />
             <Table.Column
               title="Hours"
               render={(_, row: PaymentClaimAdminRow) =>
