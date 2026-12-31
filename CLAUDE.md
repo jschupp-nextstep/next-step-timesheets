@@ -228,7 +228,7 @@ until the push landed. Practical checklist before handing over a migration:
 Phases 0–4 are complete and deployed (GitHub Actions → GitHub Pages on every push to `main`).
 The app is in real use: admin CRUD for all reference data, coach login (magic link + password) and
 self-service session logging/editing, a Sprocket calendar importer, Reconciliation, Payment Due,
-and a combined Zoho Books export. Full schema is in `supabase/migrations/0001`–`0048` (0045 and 0046 run 2026-12-27; 0047 run 2026-12-30; **0048 not run yet** — see "Sessions that aren't on the schedule"), applied
+and a combined Zoho Books export. Full schema is in `supabase/migrations/0001`–`0048` (0045 and 0046 run 2026-12-27; 0047 and 0048 run 2026-12-30 — see "Sessions that aren't on the schedule"), applied
 manually via the Supabase SQL Editor (no working Supabase CLI auth as of this session — a
 migration file existing here doesn't guarantee nothing else was changed directly in the dashboard,
 worth a spot-check if that's ever suspected).
@@ -1097,8 +1097,8 @@ Supersedes the Band A picker and the date-first form described under "Pay-period
 ## Sessions that aren't on the schedule (2026-12-30, `0047_off_schedule_claims.sql`, `0048_close_off_schedule_entries.sql`)
 
 "Other (not on the calendar)" used to save straight to `timesheet_entries` as pending, payable with no
-review. Now it sends an **`off_schedule`** payment claim. 0047 run and code pushed 2026-12-30; **0048 not
-run yet**. Order: 0047 (only adds) → push → 0048 once the deploy is live (before that it would break Other on the live site).
+review. Now it sends an **`off_schedule`** payment claim. Run and
+deployed 2026-12-30, in this order: 0047 (only adds) → push → 0048 once the deploy is live (before that it would break Other on the live site).
 - **Coach:** one form (`OffScheduleForm`) after "Is it one of these?", in both Log a Session and "Don't
   see something you coached?". "Send for review". My Sessions shows waiting (with Edit), approved (with
   what was changed), or denied.
@@ -1119,7 +1119,7 @@ run yet**. Order: 0047 (only adds) → push → 0048 once the deploy is live (be
   SQL Editor can; office hours, 1v1s and reimbursements aren't affected.
 - Admin Home's Reconciliation tile shows "N waiting" (pending claims of every type).
 - Self-check: `supabase/checks/0047_off_schedule_claims_check.sql` (rolls itself back; its three
-  "closed" lines say SKIP until 0048). Passed on a throwaway local database, before and after 0048.
+  "closed" lines say SKIP until 0048). All 18 PASS on the live database 2026-12-30, after 0048.
 
 ## Default rates (2026-12-27, `0045_default_rate_basis.sql`, `0046_rename_coaching_default_rate.sql`)
 
