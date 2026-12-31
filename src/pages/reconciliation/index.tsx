@@ -4,12 +4,14 @@ import { App, Button, Card, InputNumber, Modal, Segmented, Select, Space, Table,
 
 import { supabaseClient } from '../../utility/supabaseClient'
 import type { Identity } from '../../providers/authProvider'
-import { paidWindow, resolveEventHours } from '../../utils/hours'
+import { paidWindow, resolveEventHours, timeSpanHours } from '../../utils/hours'
 import { loadCoachPreviousEnd } from '../../utility/coachPreviousSession'
 import { useScheduleAction } from '../../utility/scheduleActions'
+import { timeLabel } from '../../utility/claimableSessions'
 import { claimContext, type SessionClaim } from '../../utility/claimContext'
 import { ScheduleChangesCard } from './ScheduleChangesCard'
 import { DoublePayCard } from './DoublePayCard'
+import { OffScheduleReviewModal } from './OffScheduleReviewModal'
 
 type EventRef = {
   id: string
@@ -63,11 +65,19 @@ type SwapRequestRow = {
 type PaymentClaimAdminRow = {
   id: string
   coach_id: string
-  claim_type: 'late_event' | 'unassigned_claim' | 'unstructured' | 'hours_correction'
+  claim_type: 'late_event' | 'unassigned_claim' | 'unstructured' | 'hours_correction' | 'off_schedule'
   event_id: string | null
   entry_id: string | null
   program_id: string
-  location_id: string
+  // Null only for an off_schedule claim with a typed-in location.
+  location_id: string | null
+  // off_schedule only (0047)
+  location_other: string | null
+  start_time: string | null
+  end_time: string | null
+  session_name: string | null
+  replaces_entry_id: string | null
+  updated_at: string
   approx_date: string | null
   scheduled_hours: number | null
   requested_hours: number | null
@@ -92,6 +102,7 @@ const CLAIM_TYPE_LABELS: Record<PaymentClaimAdminRow['claim_type'], string> = {
   unassigned_claim: 'Unassigned claim',
   unstructured: 'Unverified claim',
   hours_correction: 'Hours correction',
+  off_schedule: 'Not on the schedule',
 }
 
 type ReconciliationStatus =
@@ -149,6 +160,7 @@ export const Reconciliation = () => {
   const [unstructuredModalClaim, setUnstructuredModalClaim] = useState<PaymentClaimAdminRow | null>(null)
   const [unstructuredHoursInput, setUnstructuredHoursInput] = useState<number | null>(null)
   const [approvingUnstructured, setApprovingUnstructured] = useState(false)
+  const [reviewingClaim, setReviewingClaim] = useState<PaymentClaimAdminRow | null>(null)
 
   const filters = useMemo(
     () => (paymentFilter === 'all' ? [] : [{ field: 'status', operator: 'eq' as const, value: paymentFilter }]),
@@ -364,7 +376,7 @@ export const Reconciliation = () => {
     try {
       if (decision === 'approved') {
         if (claim.claim_type === 'late_event' || claim.claim_type === 'unassigned_claim') {
-          if (!claim.events) {
+          if (!claim.events || !claim.location_id) {
             message.error("Couldn't find the linked event.")
             return
           }
@@ -659,6 +671,7 @@ export const Reconciliation = () => {
                 { label: 'Unassigned claim', value: 'unassigned_claim' },
                 { label: 'Unverified claim', value: 'unstructured' },
                 { label: 'Hours correction', value: 'hours_correction' },
+                { label: 'Not on the schedule', value: 'off_schedule' },
               ]}
             />
           }
@@ -675,8 +688,29 @@ export const Reconciliation = () => {
             />
             <Table.Column title="Type" render={(_, row: PaymentClaimAdminRow) => CLAIM_TYPE_LABELS[row.claim_type]} />
             <Table.Column title="Program" render={(_, row: PaymentClaimAdminRow) => row.programs?.name ?? '—'} />
-            <Table.Column title="Location" render={(_, row: PaymentClaimAdminRow) => row.locations?.name ?? '—'} />
-            <Table.Column title="Reason" render={(_, row: PaymentClaimAdminRow) => row.reason || '—'} />
+            <Table.Column
+              title="Location"
+              render={(_, row: PaymentClaimAdminRow) =>
+                row.locations?.name ?? (row.location_other ? `${row.location_other} (typed in)` : '—')
+              }
+            />
+            <Table.Column
+              title="Time"
+              render={(_, row: PaymentClaimAdminRow) => (row.start_time ? timeLabel(row.start_time, row.end_time) : '—')}
+            />
+            <Table.Column
+              title="Reason / note"
+              render={(_, row: PaymentClaimAdminRow) =>
+                row.claim_type === 'off_schedule' ? (
+                  <>
+                    <div>{row.session_name}</div>
+                    {row.notes && <Typography.Text type="secondary">{row.notes}</Typography.Text>}
+                  </>
+                ) : (
+                  row.reason || '—'
+                )
+              }
+            />
             <Table.Column
               title="On this session"
               render={(_, row: PaymentClaimAdminRow) => {
@@ -697,12 +731,16 @@ export const Reconciliation = () => {
               render={(_, row: PaymentClaimAdminRow) =>
                 row.claim_type === 'hours_correction'
                   ? `${row.scheduled_hours?.toFixed(2) ?? '—'} → ${row.requested_hours?.toFixed(2) ?? '—'}`
-                  : '—'
+                  : (timeSpanHours(row.start_time, row.end_time)?.toFixed(2) ?? '—')
               }
             />
             <Table.Column
               title="Actions"
-              render={(_, row: PaymentClaimAdminRow) => (
+              render={(_, row: PaymentClaimAdminRow) => row.claim_type === 'off_schedule' ? (
+                <Button size="small" type="primary" onClick={() => setReviewingClaim(row)}>
+                  Review…
+                </Button>
+              ) : (
                 <Space>
                   <Button
                     size="small"
@@ -724,6 +762,23 @@ export const Reconciliation = () => {
             />
           </Table>
         </Card>
+      )}
+
+      {reviewingClaim && (
+        <OffScheduleReviewModal
+          key={reviewingClaim.id}
+          claim={reviewingClaim}
+          coachName={coachesById.get(reviewingClaim.coach_id)?.name ?? 'This coach'}
+          onClose={() => {
+            setReviewingClaim(null)
+            claimsQuery.refetch() // the coach may have edited it meanwhile
+          }}
+          onDecided={() => {
+            setReviewingClaim(null)
+            claimsQuery.refetch()
+            query.refetch()
+          }}
+        />
       )}
 
       <Space style={{ marginBottom: 16 }} wrap>

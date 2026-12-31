@@ -1,10 +1,14 @@
 import { useState } from 'react'
 import { useList } from '@refinedev/core'
-import { Alert, Button, Form, Select } from 'antd'
+import { Alert, Button, DatePicker, Form, Select } from 'antd'
+import dayjs from 'dayjs'
 import { Link } from 'react-router'
 
+import { sessionsOn, type SessionOption } from '../../utility/claimableSessions'
 import { useClaimableSessions } from '../../utility/useClaimableSessions'
 import type { DateRange } from '../../utils/payPeriods'
+import { IsItOneOfThese } from './IsItOneOfThese'
+import { OffScheduleForm } from './OffScheduleForm'
 import { SessionPicker } from './SessionPicker'
 import { OTHER } from './sessionChoice'
 import { UnlistedSessionClaim } from './UnlistedSessionClaim'
@@ -13,7 +17,8 @@ type ProgramRow = { id: string; name: string }
 
 // "Don't see something you coached?" -- the same session list as Log a
 // Session. A session the coach isn't listed on becomes an unassigned_claim;
-// one they are listed on goes to Confirm hours instead.
+// one they are listed on goes to Confirm hours instead; Other (not on the
+// calendar) is typed in and sent for review.
 export const EventClaimForm = ({
   coachId,
   window,
@@ -25,6 +30,9 @@ export const EventClaimForm = ({
 }) => {
   const [programId, setProgramId] = useState<string | null>(null)
   const [choice, setChoice] = useState<string | null>(null)
+  // Only for Other: the date, and "No, it's something else".
+  const [date, setDate] = useState<string | null>(null)
+  const [notOnCalendar, setNotOnCalendar] = useState(false)
 
   const { result: programsResult } = useList<ProgramRow>({
     resource: 'programs',
@@ -41,6 +49,14 @@ export const EventClaimForm = ({
   const { sessions, isLoading, error, reload } = useClaimableSessions(coachId, programId, window)
   const mine = sessions?.yours.find((s) => s.id === choice)
   const unlisted = sessions?.unlisted.find((s) => s.id === choice)
+
+  const pick = (value: string | null) => {
+    setChoice(value)
+    setDate(null)
+    setNotOnCalendar(false)
+  }
+  const sameDay = choice === OTHER && date && sessions ? sessionsOn(sessions, date) : { yours: [], unlisted: [] }
+  const askWhich = sameDay.yours.length + sameDay.unlisted.length > 0 && !notOnCalendar
 
   return (
     <Form layout="vertical">
@@ -59,7 +75,7 @@ export const EventClaimForm = ({
           options={programs.map((p) => ({ label: p.name, value: p.id }))}
           onChange={(value) => {
             setProgramId(value)
-            setChoice(null)
+            pick(null)
           }}
         />
       </Form.Item>
@@ -73,7 +89,7 @@ export const EventClaimForm = ({
           programName={programName}
           window={window}
           value={choice}
-          onChange={setChoice}
+          onChange={pick}
         />
       )}
 
@@ -98,22 +114,48 @@ export const EventClaimForm = ({
           programName={programName}
           reload={reload}
           onSent={onSubmitted}
-          onGone={() => setChoice(null)}
+          onGone={() => pick(null)}
         />
       )}
 
       {choice === OTHER && (
-        <Alert
-          type="info"
-          showIcon
-          message="Not on the calendar? Use Log a Session."
-          description={`Pick ${programName}, then "Other (not on the calendar)".`}
-          action={
-            <Link to="/log-session">
-              <Button type="primary">Log a Session</Button>
-            </Link>
+        <Form.Item
+          label="Date"
+          required
+          extra={
+            <>
+              Before {dayjs(window.start).format('MMM D')}? Use <Link to="/log-session">Log a Session</Link>.
+            </>
           }
+        >
+          <DatePicker
+            aria-label="Date"
+            style={{ width: '100%' }}
+            placeholder="When was it?"
+            value={date ? dayjs(date) : null}
+            disabledDate={(d) => d.format('YYYY-MM-DD') < window.start || d.format('YYYY-MM-DD') > window.end}
+            onChange={(d) => {
+              if (!d) return
+              setDate(d.format('YYYY-MM-DD'))
+              setNotOnCalendar(false)
+            }}
+            allowClear={false}
+          />
+        </Form.Item>
+      )}
+
+      {askWhich && date && (
+        <IsItOneOfThese
+          date={date}
+          yours={sameDay.yours}
+          unlisted={sameDay.unlisted}
+          onPick={(s: SessionOption) => pick(s.id)}
+          onNone={() => setNotOnCalendar(true)}
         />
+      )}
+
+      {choice === OTHER && programId && date && sessions && !askWhich && (
+        <OffScheduleForm coachId={coachId} programId={programId} date={date} onSent={onSubmitted} />
       )}
     </Form>
   )

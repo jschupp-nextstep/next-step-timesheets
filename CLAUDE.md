@@ -228,7 +228,7 @@ until the push landed. Practical checklist before handing over a migration:
 Phases 0–4 are complete and deployed (GitHub Actions → GitHub Pages on every push to `main`).
 The app is in real use: admin CRUD for all reference data, coach login (magic link + password) and
 self-service session logging/editing, a Sprocket calendar importer, Reconciliation, Payment Due,
-and a combined Zoho Books export. Full schema is in `supabase/migrations/0001`–`0046` (0045 and 0046 run 2026-12-27), applied
+and a combined Zoho Books export. Full schema is in `supabase/migrations/0001`–`0048` (0045 and 0046 run 2026-12-27; 0047 run 2026-12-30; **0048 not run yet** — see "Sessions that aren't on the schedule"), applied
 manually via the Supabase SQL Editor (no working Supabase CLI auth as of this session — a
 migration file existing here doesn't guarantee nothing else was changed directly in the dashboard,
 worth a spot-check if that's ever suspected).
@@ -1081,7 +1081,7 @@ Supersedes the Band A picker and the date-first form described under "Pay-period
 - **Program first**, then that program's sessions, newest first: "Your sessions" (logged as before),
   "Sessions you're not listed on" (read-only details + reason → `unassigned_claim`, never
   `timesheet_entries`), "Other (not on the calendar)" last. Other asks for the date and, if that
-  program has open sessions that day, "Is it one of these?" before the typed form.
+  program has open sessions that day, "Is it one of these?" before the typed form (a claim: next section).
 - **Rules** in `src/utility/claimableSessions.ts` (tested): Band A from cutover through today
   (Eastern); leaves out canceled sessions and any this coach has an entry or a pending/approved claim
   for. **A denied claim brings the session back** (Justin). A failed load must never read as "none".
@@ -1089,10 +1089,37 @@ Supersedes the Band A picker and the date-first form described under "Pay-period
   re-checked on submit, so a coach just taken off a session can't log it directly. That's enforced in
   the app only: RLS doesn't check assignment on a coach's entry insert (Justin, 2026-12-30: left out).
 - "Coached it before <date>?" leads to the unchanged Band B/C forms. Confirm hours and corrections keep
-  their own screens. Editing an "Other" entry can switch to an own session, never to a claim.
+  their own screens. Confirm hours no longer offers Other.
 - **Several coaches may claim one session.** Reconciliation → Payment claims shows "Listed: … / Also
   claimed by: …" (`claimContext.ts`), since two approved claims on a session with nobody listed
   don't trip the double-pay flag.
+
+## Sessions that aren't on the schedule (2026-12-30, `0047_off_schedule_claims.sql`, `0048_close_off_schedule_entries.sql`)
+
+"Other (not on the calendar)" used to save straight to `timesheet_entries` as pending, payable with no
+review. Now it sends an **`off_schedule`** payment claim. 0047 run and code pushed 2026-12-30; **0048 not
+run yet**. Order: 0047 (only adds) → push → 0048 once the deploy is live (before that it would break Other on the live site).
+- **Coach:** one form (`OffScheduleForm`) after "Is it one of these?", in both Log a Session and "Don't
+  see something you coached?". "Send for review". My Sessions shows waiting (with Edit), approved (with
+  what was changed), or denied.
+- **Approved sessions are locked:** the coach can delete the unpaid entry, or **Send a change**, a new
+  claim with `replaces_entry_id`; approving it updates that entry instead of adding a second one.
+- **Review** (`OffScheduleReviewModal`, Reconciliation → Payment claims): correct times/location, then
+  approve or deny. Warns, never blocks: same program on the schedule that day, and anything of the
+  coach's that overlaps the times on screen (rules in `src/utility/offSchedule.ts`, tested). Checks run
+  again on Approve; if the warnings changed it stops and shows them. If they can't load, no approving.
+- **`approve_off_schedule_claim`** makes the entry and closes the claim in one step, and refuses if the
+  coach edited the claim after it was opened (`p_seen` = `updated_at`).
+- **Pays the approved times exactly**: no AP early minutes, no Camp/Nurse fixed hours (Justin).
+- "Somewhere else" is kept as text (`location_other`; the entry's notes get `Location: …`). A weekly
+  rate tied to a location won't match it, so pick the real location when approving Prince or Hayley.
+- The approved location is text on purpose: a second FK from `payment_claims` to `locations` would make
+  the deployed embeds ambiguous (see the migration ↔ deploy rule).
+- **0048**: a non-admin can't insert or update a session-program entry with no event. Admins and the
+  SQL Editor can; office hours, 1v1s and reimbursements aren't affected.
+- Admin Home's Reconciliation tile shows "N waiting" (pending claims of every type).
+- Self-check: `supabase/checks/0047_off_schedule_claims_check.sql` (rolls itself back; its three
+  "closed" lines say SKIP until 0048). Passed on a throwaway local database, before and after 0048.
 
 ## Default rates (2026-12-27, `0045_default_rate_basis.sql`, `0046_rename_coaching_default_rate.sql`)
 

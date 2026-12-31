@@ -4,6 +4,8 @@ import { App, Button, Card, Empty, Input, Modal, Popconfirm, Segmented, Space, T
 import { Link } from 'react-router'
 import dayjs from 'dayjs'
 
+import { timeLabel } from '../../utility/claimableSessions'
+import { claimChanges } from '../../utility/offSchedule'
 import { supabaseClient } from '../../utility/supabaseClient'
 import { coachIdOf, type Identity } from '../../providers/authProvider'
 import { EntryThread } from '../../components/EntryThread'
@@ -55,8 +57,18 @@ const SWAP_STATUS_META: Record<SwapRequestRow['status'], { label: string; color:
 type PaymentClaimRow = {
   id: string
   event_id: string | null
-  claim_type: 'late_event' | 'unassigned_claim' | 'unstructured' | 'hours_correction'
+  claim_type: 'late_event' | 'unassigned_claim' | 'unstructured' | 'hours_correction' | 'off_schedule'
   approx_date: string | null
+  // off_schedule only (0047)
+  session_name: string | null
+  start_time: string | null
+  end_time: string | null
+  location_other: string | null
+  notes: string | null
+  approved_start_time: string | null
+  approved_end_time: string | null
+  approved_location: string | null
+  replaces_entry_id: string | null
   reason: string | null
   status: 'pending' | 'approved' | 'denied'
   requested_at: string
@@ -71,7 +83,7 @@ type PaymentClaimRow = {
 }
 
 const CLAIM_STATUS_META: Record<PaymentClaimRow['status'], { label: string; color: string }> = {
-  pending: { label: 'Pending', color: 'gold' },
+  pending: { label: 'Waiting for review', color: 'gold' },
   approved: { label: 'Approved', color: 'green' },
   denied: { label: 'Denied', color: 'red' },
 }
@@ -81,6 +93,7 @@ const CLAIM_TYPE_LABELS: Record<PaymentClaimRow['claim_type'], string> = {
   unassigned_claim: 'Unassigned claim',
   unstructured: 'Unverified claim',
   hours_correction: 'Hours correction',
+  off_schedule: 'Not on the schedule',
 }
 
 type TimesheetEntryRow = {
@@ -102,7 +115,7 @@ type TimesheetEntryRow = {
   paid_date: string | null
   cutover_resolution: string | null
   event_id: string | null
-  programs: { name: string } | null
+  programs: { name: string; entry_mode: string } | null
   locations: { name: string } | null
 }
 
@@ -160,7 +173,7 @@ export const MySessions = () => {
 
   const { result: entriesResult, query: entriesQuery } = useList<TimesheetEntryRow>({
     resource: 'timesheet_entries',
-    meta: { select: '*, programs(name), locations(name)' },
+    meta: { select: '*, programs(name, entry_mode), locations(name)' },
     filters: [{ field: 'coach_id', operator: 'eq', value: coachId }],
     sorters: [{ field: 'entry_date', order: 'desc' }],
     pagination: { pageSize: 500 },
@@ -202,6 +215,12 @@ export const MySessions = () => {
           .filter((c) => c.claim_type === 'hours_correction' && c.status === 'pending')
           .map((c) => c.event_id),
       ),
+    [paymentClaims],
+  )
+
+  // Changes sent for an approved session that wasn't on the schedule.
+  const pendingChangeEntryIds = useMemo(
+    () => new Set(paymentClaims.filter((c) => c.status === 'pending' && c.replaces_entry_id).map((c) => c.replaces_entry_id)),
     [paymentClaims],
   )
 
@@ -453,14 +472,39 @@ export const MySessions = () => {
                 />
                 <Table.Column
                   title="Location"
-                  render={(_, row: PaymentClaimRow) => row.events?.locations?.name ?? row.locations?.name ?? '—'}
+                  render={(_, row: PaymentClaimRow) => row.events?.locations?.name ?? row.locations?.name ?? row.location_other ?? '—'}
                 />
-                <Table.Column title="Reason" render={(_, row: PaymentClaimRow) => row.reason || '—'} />
+                <Table.Column
+                  title="Time"
+                  render={(_, row: PaymentClaimRow) => (row.start_time ? timeLabel(row.start_time, row.end_time) : '—')}
+                />
+                <Table.Column
+                  title="Details"
+                  render={(_, row: PaymentClaimRow) =>
+                    row.claim_type === 'off_schedule' ? (
+                      <>
+                        <div>{row.session_name}</div>
+                        {row.notes && <Typography.Text type="secondary">{row.notes}</Typography.Text>}
+                      </>
+                    ) : (
+                      row.reason || '—'
+                    )
+                  }
+                />
                 <Table.Column
                   title="Status"
                   render={(_, row: PaymentClaimRow) => {
                     const meta = CLAIM_STATUS_META[row.status]
-                    return <Tag color={meta.color}>{meta.label}</Tag>
+                    const changes = claimChanges({ ...row, location: row.locations?.name ?? row.location_other })
+                    return (
+                      <Space direction="vertical" size={0}>
+                        <Tag color={meta.color}>{meta.label}</Tag>
+                        {changes && <Typography.Text type="secondary">Changed to {changes}</Typography.Text>}
+                        {row.claim_type === 'off_schedule' && row.status === 'pending' && (
+                          <Link to={`/my-sessions/claim/${row.id}`}>Edit</Link>
+                        )}
+                      </Space>
+                    )
                   }}
                 />
               </Table>
@@ -543,6 +587,13 @@ export const MySessions = () => {
                           <Tag color="gold">Correction pending</Tag>
                         ) : (
                           <Link to={`/log-session/correct/${row.event_id}`}>Request a correction</Link>
+                        )
+                      ) : row.programs?.entry_mode === 'session' ? (
+                        // Approved after review: only a new claim can change it.
+                        pendingChangeEntryIds.has(row.id) ? (
+                          <Tag color="gold">Change waiting for review</Tag>
+                        ) : (
+                          <Link to={`/my-sessions/change/${row.id}`}>Send a change</Link>
                         )
                       ) : (
                         <Link to={`/log-session/edit/${row.id}`}>Edit</Link>

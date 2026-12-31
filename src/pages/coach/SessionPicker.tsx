@@ -62,9 +62,11 @@ export const SessionPicker = ({
   const options = [
     ...(sessions.yours.length > 0 ? [{ label: 'Your sessions', options: sessions.yours.map(toOption) }] : []),
     ...(unlisted.length > 0 ? [{ label: "Sessions you're not listed on", options: unlisted.map(toOption) }] : []),
-    { value: OTHER, label: 'Other (not on the calendar)' },
+    ...(yoursOnly ? [] : [{ value: OTHER, label: 'Other (not on the calendar)' }]),
   ]
-  const message = yoursOnly ? null : sessionListMessage(sessions, programName, window)
+  const message = yoursOnly
+    ? "If it's not one of your sessions here, delete this entry in My Sessions, then use Log a Session."
+    : sessionListMessage(sessions, programName, window)
 
   return (
     <Form.Item label="Session" required extra={message}>

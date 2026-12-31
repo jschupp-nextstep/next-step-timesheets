@@ -23,6 +23,7 @@ import {
 import { useClaimableSessions } from '../../utility/useClaimableSessions'
 import { BandCUnstructuredClaimForm } from './BandCUnstructuredClaimForm'
 import { IsItOneOfThese } from './IsItOneOfThese'
+import { OffScheduleForm } from './OffScheduleForm'
 import { EARLIER, OTHER } from './sessionChoice'
 import { SessionPicker } from './SessionPicker'
 import { UnlistedSessionClaim } from './UnlistedSessionClaim'
@@ -130,15 +131,12 @@ export const LogSession = () => {
   const [eventId, setEventId] = useState<string | null>(null)
   // Session programs (except on Confirm hours) pick from a list: a session's
   // ID, OTHER, or EARLIER. eventId/locationId follow it for the coach's own
-  // sessions and Other; a session they aren't listed on only sets this.
+  // sessions; anything else only ever becomes a claim and only sets this.
   const [choice, setChoice] = useState<string | null>(null)
   // Other / Earlier ask for the date; false until it's been given.
   const [dateEntered, setDateEntered] = useState(false)
   // "Is it one of these?" -> "No, it's something else"
   const [notOnCalendar, setNotOnCalendar] = useState(false)
-  const [otherSessionName, setOtherSessionName] = useState('')
-  const [otherStart, setOtherStart] = useState<Dayjs | null>(null)
-  const [otherEnd, setOtherEnd] = useState<Dayjs | null>(null)
   const [directStart, setDirectStart] = useState<Dayjs | null>(null)
   const [directEnd, setDirectEnd] = useState<Dayjs | null>(null)
   const [directFlatMinutes, setDirectFlatMinutes] = useState<number | null>(null)
@@ -212,20 +210,8 @@ export const LogSession = () => {
     } else if (program?.entry_mode === 'direct_time') {
       setDirectStart(editEntry.start_time ? dayjs(`2000-01-01T${editEntry.start_time}`) : null)
       setDirectEnd(editEntry.end_time ? dayjs(`2000-01-01T${editEntry.end_time}`) : null)
-    } else if (program?.entry_mode === 'session') {
-      if (editEntry.event_id) {
-        setLocationId(editEntry.location_id)
-        setEventId(editEntry.event_id)
-      } else {
-        setLocationId(OTHER)
-        setChoice(OTHER)
-        setDateEntered(true)
-        setNotOnCalendar(true) // already said so when logging it
-        setOtherSessionName(editEntry.session_name ?? '')
-        setOtherStart(editEntry.start_time ? dayjs(`2000-01-01T${editEntry.start_time}`) : null)
-        setOtherEnd(editEntry.end_time ? dayjs(`2000-01-01T${editEntry.end_time}`) : null)
-      }
     }
+    // Session entries never reach this form: see the read-only cards below.
   }, [isEditMode, editEntry, programs])
 
   // AP back-to-back: the early minutes stop at this coach's previous session
@@ -257,8 +243,9 @@ export const LogSession = () => {
   const window = claimWindow(bands, cutoverDate, today)
   const listReady = !periodsQuery.isLoading && !settingsLoading
   const list = useClaimableSessions(coachId, isListMode && listReady ? programId : null, window)
-  // No pay period to list sessions from: only the dated forms are left.
-  const listChoice = window ? choice : EARLIER
+  // No pay period to list sessions from: only the dated forms are left (and
+  // those send a claim, which would leave an entry being edited behind).
+  const listChoice = window || isEditMode ? choice : EARLIER
   const askDate = isListMode && listReady && (listChoice === OTHER || listChoice === EARLIER)
   // Older dates keep their own forms: the date picks which.
   const datedBand = isListMode ? (askDate && dateEntered ? band : null) : band
@@ -269,9 +256,9 @@ export const LogSession = () => {
       ? sessionsOn(list.sessions, entryDate.format('YYYY-MM-DD'))
       : { yours: [], unlisted: [] }
   const hasSameDay = sameDay.yours.length + sameDay.unlisted.length > 0
-  const showOtherForm = isListMode
-    ? listChoice === OTHER && datedBand === 'A' && !!list.sessions && (!hasSameDay || notOnCalendar)
-    : locationId === OTHER
+  // Not on the schedule: sent for review, never logged directly (0047/0048).
+  const showOffSchedule =
+    isListMode && listChoice === OTHER && datedBand === 'A' && !!list.sessions && (!hasSameDay || notOnCalendar)
 
   // Confirm hours, and late requests (Band B), browse one date's sessions.
   const { result: eventsResult, query: eventsQuery } = useList<EventRow>({
@@ -374,10 +361,6 @@ export const LogSession = () => {
   // Entries record the paid window (R3), so start/end agree with hours.
   const selectedWindow =
     selectedProgram && selectedEvent && pickedPrevious.ready ? paidWindow(selectedProgram, selectedEvent) : null
-  const otherHours = timeSpanHours(
-    otherStart?.format('HH:mm:ss') ?? null,
-    otherEnd?.format('HH:mm:ss') ?? null,
-  )
   const directHours = timeSpanHours(
     directStart?.format('HH:mm:ss') ?? null,
     directEnd?.format('HH:mm:ss') ?? null,
@@ -411,29 +394,21 @@ export const LogSession = () => {
     setEntryDate(value)
     setDateEntered(true)
     setNotOnCalendar(false)
-    // Other is only for dates that can still be logged directly.
-    setLocationId(classifyDate(bands, value.format('YYYY-MM-DD')) === 'A' ? OTHER : null)
+    setLocationId(null)
     setEventId(null)
     setBandBReason('')
   }
 
   const pickProgram = (value: string) => {
-    const isSession = programs.find((p) => p.id === value)?.entry_mode === 'session'
     // A date that came from the session list doesn't carry over.
     if (isListMode && !isEditMode) setEntryDate(dayjs())
     setProgramId(value)
     setEventId(null)
     setBandBReason('')
-    if (isEditMode && isSession) {
-      // Still a typed-in entry on the same date, now under another program.
-      setChoice(OTHER)
-      enterDate(entryDate)
-    } else {
-      setChoice(null)
-      setLocationId(null)
-      setDateEntered(false)
-      setNotOnCalendar(false)
-    }
+    setChoice(null)
+    setLocationId(null)
+    setDateEntered(false)
+    setNotOnCalendar(false)
   }
 
   const resetForm = () => {
@@ -444,9 +419,6 @@ export const LogSession = () => {
     setProgramId(null)
     setLocationId(null)
     setEventId(null)
-    setOtherSessionName('')
-    setOtherStart(null)
-    setOtherEnd(null)
     setDirectStart(null)
     setDirectEnd(null)
     setDirectFlatMinutes(null)
@@ -460,9 +432,8 @@ export const LogSession = () => {
     if (isReimbursement) return !!notes.trim() && reimbursementAmount != null && reimbursementAmount > 0
     if (isDirectFlat) return !!notes.trim() && directFlatMinutes != null
     if (isDirectTime) return !!directStart && !!directEnd && directHours != null
-    if (isListMode && !ownSession && !showOtherForm) return false
+    if (isListMode && !ownSession) return false
     if (isSessionMode && band === 'A') {
-      if (locationId === OTHER) return !!otherSessionName.trim() && !!otherStart && !!otherEnd && otherHours != null
       return !!locationId && !!eventId && resolvedHours != null
     }
     return false
@@ -538,21 +509,6 @@ export const LogSession = () => {
           hours: directHours,
           flat_amount: null,
           session_name: selectedProgram.name,
-          notes: notes || null,
-          status: 'pending',
-        }
-      } else if (locationId === OTHER) {
-        payload = {
-          coach_id: coachId,
-          program_id: programId,
-          event_id: null,
-          location_id: null,
-          entry_date: entryDate.format('YYYY-MM-DD'),
-          start_time: otherStart?.format('HH:mm:ss'),
-          end_time: otherEnd?.format('HH:mm:ss'),
-          hours: otherHours,
-          flat_amount: null,
-          session_name: otherSessionName.trim(),
           notes: notes || null,
           status: 'pending',
         }
@@ -752,6 +708,28 @@ export const LogSession = () => {
     )
   }
 
+  // Approved after review, so its times aren't the coach's to change any
+  // more (the database refuses it too, 0048): a change is a new claim.
+  if (isEditMode && editEntry && !editEntry.event_id && programs.find((p) => p.id === editEntry.program_id)?.entry_mode === 'session') {
+    return (
+      <div style={{ maxWidth: 560 }}>
+        <Typography.Title level={3}>Edit Entry</Typography.Title>
+        <Alert
+          type="info"
+          showIcon
+          message="This session was reviewed and approved, so it can't be edited directly."
+          description="If something is wrong, send a change and Justin will review it."
+        />
+        <Space style={{ marginTop: 16 }}>
+          <Link to={`/my-sessions/change/${editEntry.id}`}>
+            <Button type="primary">Send a change</Button>
+          </Link>
+          <Button onClick={() => navigate('/my-sessions')}>Back</Button>
+        </Space>
+      </div>
+    )
+  }
+
   // The real self-service bypass this closes: switching Location to "Other"
   // mid-edit used to let a coach unlink a session-linked entry from its
   // event and substitute arbitrary hours with zero review. Blocking the
@@ -876,7 +854,7 @@ export const LogSession = () => {
   }
 
   const showSharedNotesAndSubmit = isListMode
-    ? !!ownSession || showOtherForm
+    ? !!ownSession
     : !isSessionMode || band === 'A'
   // Dates before the list starts, if cutover allows any.
   const hasEarlierDates = !!window && (!cutoverDate || cutoverDate < window.start)
@@ -998,7 +976,6 @@ export const LogSession = () => {
               date={entryDate.format('YYYY-MM-DD')}
               yours={sameDay.yours}
               unlisted={sameDay.unlisted}
-              isEdit={isEditMode}
               onPick={pickSession}
               onNone={() => setNotOnCalendar(true)}
             />
@@ -1032,7 +1009,7 @@ export const LogSession = () => {
                 <Select
                   placeholder={locationPlaceholder}
                   value={locationId ?? undefined}
-                  options={[...locationOptions, { label: 'Other (not on the calendar)', value: OTHER }]}
+                  options={locationOptions}
                   onChange={(value) => {
                     setLocationId(value)
                     setEventId(null)
@@ -1040,7 +1017,7 @@ export const LogSession = () => {
                 />
               </Form.Item>
 
-              {locationId && locationId !== OTHER && (
+              {locationId && (
                 <Form.Item label="Session / Team" required>
                   <Select
                     placeholder="Select a session"
@@ -1051,39 +1028,17 @@ export const LogSession = () => {
                 </Form.Item>
               )}
 
-              {locationId && locationId !== OTHER && eventId && hoursField}
+              {locationId && eventId && hoursField}
             </>
           )}
 
-          {isSessionMode && band === 'A' && showOtherForm && (
-            <>
-              <Form.Item label="Session name" required>
-                <Input
-                  placeholder="What was this session?"
-                  value={otherSessionName}
-                  onChange={(e) => setOtherSessionName(e.target.value)}
-                />
-              </Form.Item>
-              <Form.Item label="Start time" required>
-                <SessionTimePicker
-                  style={{ width: '100%' }}
-                  value={otherStart}
-                  onChange={setOtherStart}
-                />
-              </Form.Item>
-              <Form.Item label="End time" required>
-                <SessionTimePicker
-                  style={{ width: '100%' }}
-                  value={otherEnd}
-                  onChange={setOtherEnd}
-                />
-              </Form.Item>
-              {otherStart && otherEnd && (
-                <Form.Item label="Hours">
-                  <Input readOnly value={otherHours != null ? `${otherHours.toFixed(2)} hrs` : 'Invalid range'} />
-                </Form.Item>
-              )}
-            </>
+          {showOffSchedule && coachId && programId && (
+            <OffScheduleForm
+              coachId={coachId}
+              programId={programId}
+              date={entryDate.format('YYYY-MM-DD')}
+              onSent={resetForm}
+            />
           )}
 
           {isSessionMode && !periodsQuery.isLoading && datedBand === 'B' && (

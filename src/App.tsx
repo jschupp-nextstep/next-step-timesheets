@@ -108,6 +108,9 @@ const LogSession = lazy(() =>
 const MySessions = lazy(() =>
   import('./pages/coach/my-sessions').then((m) => ({ default: m.MySessions })),
 )
+const OffScheduleEdit = lazy(() =>
+  import('./pages/coach/off-schedule-edit').then((m) => ({ default: m.OffScheduleEdit })),
+)
 const UnassignedClaim = lazy(() =>
   import('./pages/coach/unassigned-claim').then((m) => ({ default: m.UnassignedClaim })),
 )
@@ -220,6 +223,8 @@ const CoachRoutes = () => (
       <Route path="/log-session/correct/:correctEventId" element={<LogSession />} />
       <Route path="/my-sessions" element={<MySessions />} />
       <Route path="/my-sessions/unassigned-claim" element={<UnassignedClaim />} />
+      <Route path="/my-sessions/claim/:claimId" element={<OffScheduleEdit key="claim" />} />
+      <Route path="/my-sessions/change/:entryId" element={<OffScheduleEdit key="change" />} />
       <Route path="*" element={<ErrorComponent />} />
     </Routes>
   </CoachLayout>
@@ -241,6 +246,8 @@ const SchedulerRoutes = ({ isCoach }: { isCoach: boolean }) => (
           <Route path="/log-session/correct/:correctEventId" element={<LogSession />} />
           <Route path="/my-sessions" element={<MySessions />} />
           <Route path="/my-sessions/unassigned-claim" element={<UnassignedClaim />} />
+          <Route path="/my-sessions/claim/:claimId" element={<OffScheduleEdit key="claim" />} />
+          <Route path="/my-sessions/change/:entryId" element={<OffScheduleEdit key="change" />} />
         </>
       )}
       <Route path="*" element={<ErrorComponent />} />

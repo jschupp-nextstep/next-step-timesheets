@@ -22,6 +22,7 @@ import {
   WarningOutlined,
 } from '@ant-design/icons'
 import { TileGrid, type TileSection } from '../../components/TileGrid'
+import { usePendingClaimsCount } from '../../utility/usePendingClaimsCount'
 import { useUsingDefault } from '../../utility/useUsingDefault'
 
 // Admin landing page (Justin, 2026-10-16): one tile per screen, grouped by
@@ -178,9 +179,12 @@ const SECTIONS: TileSection[] = [
 export const Home = () => {
   const { rows, error } = useUsingDefault()
   const badge = error ? "couldn't count" : rows?.length ? String(rows.length) : undefined
+  const claims = usePendingClaimsCount()
+  const claimsBadge = claims.failed ? "couldn't count claims" : claims.count ? `${claims.count} waiting` : undefined
+  const badges: Record<string, string | undefined> = { '/using-default': badge, '/reconciliation': claimsBadge }
   const sections = SECTIONS.map((s) => ({
     ...s,
-    tiles: s.tiles.map((t) => (t.to === '/using-default' ? { ...t, badge } : t)),
+    tiles: s.tiles.map((t) => (t.to in badges ? { ...t, badge: badges[t.to] } : t)),
   }))
   return (
     <div>
